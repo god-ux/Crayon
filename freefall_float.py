@@ -8,8 +8,10 @@ left out of screen captures, so the model never sees its own controls.
 
 from __future__ import annotations
 
+import array
 import codecs
 import ctypes
+import math
 import os
 import queue
 import re
@@ -94,6 +96,25 @@ def command(task: str) -> list[str]:
     return worker("--cli", "run", "--live", "--yes-live", "--provider", PROVIDER, "--text", task)
 
 
+def level(pcm: bytes) -> int:
+    """Loudness of a 16-bit chunk for the meter: -60 dB or less is 0, full scale 100."""
+    peak = max((abs(sample) for sample in array.array("h", pcm)), default=0)
+    return max(0, min(100, round((20 * math.log10(max(peak, 1) / 32768) + 60) / 60 * 100)))
+
+
+def report_misses(pipe) -> None:
+    """Print `MISS` for speech that ended without becoming a task."""
+    final = pipe._final
+
+    async def reported(*args, **kwargs):
+        before = len(pipe.events)
+        await final(*args, **kwargs)
+        if not any(event.kind == "final" for event in pipe.events[before:]):
+            print("MISS", flush=True)
+
+    pipe._final = reported
+
+
 def listen() -> int:
     """Hear one utterance after another, printing each as `HEARD<tab>text`."""
     import asyncio
@@ -118,12 +139,18 @@ def listen() -> int:
         )
 
         async def microphone():
-            ready = False
+            ready, loudest, count = False, 0, 0
             async for chunk in mic_chunks():
                 if not ready:
                     ready = True
-                    print("READY", flush=True)
+                    print(f"READY\t{microphone_name()}", flush=True)
+                loudest, count = max(loudest, level(chunk[0])), count + 1
+                if count == 4:
+                    print(f"LEVEL\t{loudest}", flush=True)
+                    loudest, count = 0, 0
                 yield chunk
+
+        report_misses(pipe)
 
         await pipe.run(microphone())
 
@@ -133,6 +160,15 @@ def listen() -> int:
         print(f"ERROR\t{exc}", flush=True)
         return 2
     return 0
+
+
+def microphone_name() -> str:
+    try:
+        import sounddevice
+
+        return sounddevice.query_devices(kind="input")["name"]
+    except Exception:
+        return "default microphone"
 
 
 BG, CARD, HOVER, TEXT, MUTED = "#1f1f1f", "#2c2c2c", "#3a3a3a", "#ffffff", "#a5a5a5"
@@ -214,6 +250,15 @@ class Panel:
         self.mic_button = Pill(header, "Listening off", self.toggle_listening, width=px(118), height=px(30))
         self.mic_button.pack(side="right")
         self.status.pack(side="left", padx=px(8))
+
+        meter = tk.Frame(root, bg=BG)
+        meter.pack(fill="x", padx=px(16), pady=(0, px(8)))
+        self.meter = tk.Canvas(meter, height=px(6), bg=CARD, highlightthickness=0)
+        self.meter.pack(fill="x")
+        self.mic_note = tk.Label(meter, text="Mic off", bg=BG, fg=MUTED, anchor="w", font=(FONT, 9))
+        self.mic_note.pack(fill="x", pady=(px(3), 0))
+        self.mic_name, self.sound_at = "", 0.0  # when the mic last picked something up
+        self.header = meter  # safety prompts go below the meter
 
         self.ask = tk.Frame(root, bg=BG)
         self.question = tk.Label(
@@ -307,7 +352,12 @@ class Panel:
                 elif kind == "line":
                     if SHOW.search(value):
                         self.show_line(value)
+                elif kind == "level":
+                    self.show_level(value)
+                elif kind == "miss":
+                    self.write("Didn't catch that. Please say it again.")
                 elif kind == "ready":
+                    self.mic_name, self.sound_at = value, time.monotonic()
                     if not self.proc:
                         self.status.configure(text="Listening")
                 elif kind == "heard":
@@ -339,6 +389,20 @@ class Panel:
         bad = re.search(r"SKIPPED|REFUSED|error|aborted|stuck", line)
         self.write(re.sub(r"^cmd [\d.]+\s+", "", line), "bad" if bad else "good" if line.startswith("result: done") else "")
 
+    def show_level(self, value: int) -> None:
+        if not self.listener:
+            return
+        width, height = self.meter.winfo_width(), self.meter.winfo_height()
+        self.meter.delete("all")
+        self.meter.create_rectangle(0, 0, width * value / 100, height, fill=GREEN, outline=GREEN)
+        now = time.monotonic()
+        if value >= 25:
+            self.sound_at = now
+        if now - self.sound_at > 8:
+            self.mic_note.configure(text=f"No sound from {self.mic_name}. Is it muted?", fg=AMBER)
+        else:
+            self.mic_note.configure(text=self.mic_name, fg=MUTED)
+
     def idle_status(self) -> str:
         return "Listening" if self.listener else "Ready"
 
@@ -349,6 +413,8 @@ class Panel:
             listener.kill()
             self.queued = None
             self.mic_button.set("Listening off", CARD)
+            self.meter.delete("all")
+            self.mic_note.configure(text="Mic off", fg=MUTED)
         else:
             self.listener = self.spawn(worker("--listen"), os.environ.copy())
             threading.Thread(target=self.hear, args=(self.listener,), daemon=True).start()
@@ -362,7 +428,11 @@ class Panel:
             if kind == "HEARD" and text:
                 self.events.put(("heard", text))
             elif kind == "READY":
-                self.events.put(("ready", None))  # Tk is touched by its own thread only
+                self.events.put(("ready", text))  # Tk is touched by its own thread only
+            elif kind == "LEVEL" and text.isdigit():
+                self.events.put(("level", int(text)))
+            elif kind == "MISS":
+                self.events.put(("miss", None))
             elif kind == "ERROR":
                 self.events.put(("line", f"error: microphone: {text}"))
 

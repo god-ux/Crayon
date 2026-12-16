@@ -117,3 +117,12 @@ def test_panel_reads_prompts_and_answers_once():
     events = output.feed("element is unknown). Run it? [y/N] ")
     assert events == [("confirm", "press return (the focused element is unknown).")]
     assert output.buffer == ""
+
+
+def test_mic_level_scale():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from freefall_float import level
+
+    assert level(b"\x00\x00" * 100) == 0
+    assert level(b"\xff\x7f" * 100) == 100
+    assert 0 < level((1000).to_bytes(2, "little") * 100) < 60
