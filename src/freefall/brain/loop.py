@@ -65,6 +65,11 @@ LET_GO_TIMEOUT_S = 3.0
 # those keys are still the answer; any other key is a takeover.
 ANSWER_KEY = "user key_down"
 ANSWER_GRACE_S = 0.1
+# On Windows the user clicks the terminal to type the answer, so there a
+# click or scroll made while the prompt is open is part of answering too
+# (`FrontApp.click_answers`: only with a reader that brings the target window
+# back before any keyboard line, act/focus.py).
+ANSWER_MOUSE = frozenset({"user mouse_down", "user scroll"})
 RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
 # The sink saw a stop after its last await before posting the line: the
 # line was never sent (server/dispatch.py WireSink.execute).
@@ -86,6 +91,12 @@ ADOPT_NEVER = frozenset(
         "com.apple.coreservices.uiagent",
         "com.apple.usernotificationcenter",
         "com.apple.localauthentication.uiagent",
+        # Windows program names: credential, sign-in and security prompts.
+        "consent.exe",
+        "credentialuibroker.exe",
+        "logonui.exe",
+        "smartscreen.exe",
+        "securityhealthhost.exe",
     }
 )
 RETARGET_POLL_S = 0.05
@@ -493,10 +504,12 @@ class Brain:
     def interrupt(self, reason: str = "user input", keycode: int | None = None, at: float | None = None) -> None:
         """Called from the input monitor (on the loop) when the user takes
         over. `at`: time.monotonic when the key was pressed (None: now)."""
-        if reason == ANSWER_KEY and self._answers_prompt(keycode, time.monotonic() if at is None else at):
+        clicked = reason in ANSWER_MOUSE and getattr(self.front_app, "click_answers", False)
+        if (reason == ANSWER_KEY or clicked) and self._answers_prompt(keycode, time.monotonic() if at is None else at):
             # The user is typing the answer to a terminal confirmation (y,
             # Return), or its Return arrived late: not a takeover. The kill
-            # switch (Esc twice) and a mouse takeover still stop the line.
+            # switch (Esc twice) still stops the line, and so does a mouse
+            # takeover, except a click made to answer (ANSWER_MOUSE).
             self._log("interrupt_ignored", reason=reason)
             return
         if reason.startswith("user"):
@@ -1024,6 +1037,9 @@ class Brain:
         finally:
             self.gate.confirm = confirm
 
+    def _keeps_focus(self) -> bool:
+        return getattr(self.front_app, "keeps_focus", False)
+
     async def _ask_terminal(self, confirm, c: Command, v: Verdict) -> bool:
         """One terminal confirmation (the gate's, or `_ask_to_adopt`'s). While
         it is open the keys the user types are the answer, not a takeover."""
@@ -1038,7 +1054,7 @@ class Brain:
                 # the target recorded before stays. Not readable: no
                 # target, and the next keyboard line is refused.
                 front = await asyncio.to_thread(self.front_app.front_pid)
-                if front is None or front != self._answered_in:
+                if front is None or front != self._answered_in or self._keeps_focus():
                     self._refocus_target = front
                     self._target_pending = False
             ok = await confirm(c, v)
@@ -1116,7 +1132,7 @@ class Brain:
         if not self._refocus_due or self.front_app is None or not sends_keys(cmd) or self._stopping():
             return None
         target, answered_in = self._refocus_target, self._answered_in
-        if target is None or answered_in is None or target == answered_in:
+        if target is None or answered_in is None or (target == answered_in and not self._keeps_focus()):
             if target is None:
                 result = "no_target"
             elif answered_in is None:
@@ -1184,6 +1200,11 @@ class Brain:
         user answered in unknown: nothing to compare with, so no retarget
         (the keyboard line is refused in `_refocus`)."""
         if not self._refocus_due or self.front_app is None or sends_keys(cmd) or not moves_focus(cmd):
+            return
+        if self._keeps_focus():
+            # The terminal never came forward, so there is nothing to bring
+            # back: lines after this click go on as before the prompt.
+            self._refocus_due = False
             return
         if self._answered_in is None:
             return
