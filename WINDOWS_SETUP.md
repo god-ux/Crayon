@@ -90,6 +90,16 @@ Each one reads `.env` itself, so Step 1 is not needed.
 
 | File | What it does |
 |---|---|
-| `Start-FreefallFloat.cmd` | Small always-on-top window: type or speak a task, Approve or Deny safety prompts, Stop. Live mode. |
+| `Start-FreefallFloat.cmd` | Small always-on-top window: listens continuously or takes typed tasks, Approve or Deny safety prompts, Stop. Live mode. |
 | `Start-Freefall.cmd` | Voice loop in a console. Live mode. |
 | `Start-FreefallApp.cmd` | The installed app in `C:\Program Files\Freefall`. Dry-run only. |
+
+## 5. Installer
+
+Build `dist\FreefallSetup.exe` (needs `pip install pyinstaller` in `.venv`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+```
+
+The installed app reads `%USERPROFILE%\.freefall\.env`. The speech model is not bundled: install it with `freefall speech-model install parakeet:v3`.

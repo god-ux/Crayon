@@ -1,0 +1,43 @@
+# Builds dist\FreefallSetup.exe: PyInstaller, then Windows' own IExpress.
+# Needs the repo's .venv with the voice and local-stt extras, and pyinstaller.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path $PSScriptRoot
+Set-Location $root
+
+& .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --log-level WARN --distpath dist --workpath build packaging\freefall_float.spec
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
+
+$stage = "$root\build\setup"
+New-Item -ItemType Directory -Force $stage | Out-Null
+Remove-Item "$stage\*" -Force -ErrorAction SilentlyContinue
+tar.exe -a -cf "$stage\app.zip" -C "$root\dist\Freefall" .
+if ($LASTEXITCODE -ne 0) { throw 'could not zip the app' }
+Copy-Item packaging\install.ps1 $stage
+
+$setup = "$root\dist\FreefallSetup.exe"
+Remove-Item $setup -ErrorAction SilentlyContinue
+@"
+[Version]
+Class=IEXPRESS
+SEDVersion=3
+[Options]
+PackagePurpose=InstallApp
+ShowInstallProgramWindow=0
+HideExtractAnimation=0
+UseLongFileName=1
+InsideCompressed=0
+RebootMode=N
+TargetName=$setup
+FriendlyName=Freefall Float
+AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File install.ps1
+PostInstallCmd=<None>
+SourceFiles=SourceFiles
+[SourceFiles]
+SourceFiles0=$stage\
+[SourceFiles0]
+app.zip=
+install.ps1=
+"@ | Set-Content "$root\build\setup.sed" -Encoding ascii
+Start-Process iexpress.exe -ArgumentList '/N', '/Q', "$root\build\setup.sed" -Wait
+if (-not (Test-Path $setup)) { throw 'IExpress did not produce the installer' }
+"{0}  ({1:N0} MB)" -f $setup, ((Get-Item $setup).Length / 1MB)
