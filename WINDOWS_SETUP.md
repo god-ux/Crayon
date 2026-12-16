@@ -90,7 +90,7 @@ Each one reads `.env` itself, so Step 1 is not needed.
 
 | File | What it does |
 |---|---|
-| `Start-FreefallFloat.cmd` | Small always-on-top window: listens continuously or takes typed tasks, Approve or Deny safety prompts, Stop. Live mode. |
+| `Start-FreefallFloat.cmd` | Small always-on-top window: listens continuously or takes typed tasks, auto-approves safety prompts until 4 actions fail, Stop. Live mode. |
 | `Start-Freefall.cmd` | Voice loop in a console. Live mode. |
 | `Start-FreefallApp.cmd` | The installed app in `C:\Program Files\Freefall`. Dry-run only. |
 

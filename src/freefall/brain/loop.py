@@ -69,7 +69,7 @@ ANSWER_GRACE_S = 0.1
 # click or scroll made while the prompt is open is part of answering too
 # (`FrontApp.click_answers`: only with a reader that brings the target window
 # back before any keyboard line, act/focus.py).
-ANSWER_MOUSE = frozenset({"user mouse_down", "user scroll"})
+ANSWER_MOUSE = frozenset({"user mouse_down", "user mouse_move", "user scroll"})
 RETURN_KEYCODES = frozenset({0x0D}) if sys.platform == "win32" else frozenset({36, 76})
 # The sink saw a stop after its last await before posting the line: the
 # line was never sent (server/dispatch.py WireSink.execute).

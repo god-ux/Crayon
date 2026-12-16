@@ -32,6 +32,10 @@ WORKDIR = HOME if FROZEN else ROOT
 ENV_FILE = WORKDIR / ".env"
 PROVIDER = "anthropic:claude-haiku-5-5"
 STT = "parakeet:v3"
+# Safety prompts are approved without asking, at the owner's choice, until this
+# many actions of one task have failed; after that Approve and Deny are shown.
+FAILURES_BEFORE_ASKING = 4
+FAILED = re.compile(r"SKIPPED|REFUSED|\bfailed\b")
 STOP_WORDS = {"stop", "cancel", "stop it", "freefall stop"}
 PROMPT = re.compile(r"\[confirm\] (.*?) Run it\? \[y/N\] ", re.S)
 # Output lines worth showing; the timing tables are left to the run log.
@@ -115,6 +119,22 @@ def report_misses(pipe) -> None:
     pipe._final = reported
 
 
+def exit_with_window() -> None:
+    """Close the microphone when the window that started us goes away. Never
+    wait on stdin for this: on Windows a thread blocked reading a pipe stops
+    the speech model's libraries from loading."""
+    pid = os.environ.get("FREEFALL_PARENT", "")
+    if not pid.isdigit():
+        return
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    handle = kernel32.OpenProcess(0x00100000, False, int(pid))  # SYNCHRONIZE
+    if handle:
+        kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
+    os._exit(0)
+
+
 def listen() -> int:
     """Hear one utterance after another, printing each as `HEARD<tab>text`."""
     import asyncio
@@ -123,16 +143,17 @@ def listen() -> int:
     from freefall.config import load_config
     from freefall.decide import get_decider
 
-    # The window holds our stdin open: when it goes, so does the microphone.
-    threading.Thread(target=lambda: (sys.stdin.buffer.read(), os._exit(0)), daemon=True).start()
+    threading.Thread(target=exit_with_window, daemon=True).start()
     if why := local_speech.problem(STT):
         print(f"ERROR\t{why}", flush=True)
         return 2
     cfg = load_config()
 
     async def run() -> None:
+        stt = make_stt(STT, cfg)
+        await stt.transcribe(bytes(32000), 16000)  # load the model before saying we listen
         pipe = VoicePipeline(
-            make_stt(STT, cfg),
+            stt,
             get_decider("local", cfg),
             on_final=lambda text: print("HEARD\t" + " ".join(text.split()), flush=True),
             early=False,
@@ -221,6 +242,7 @@ class Panel:
         self.listener: subprocess.Popen | None = None
         self.events: queue.Queue = queue.Queue()
         self.waiting = False  # a safety prompt is open
+        self.failures = 0  # failed actions of the current task
         self.queued: str | None = None  # heard while busy; runs next
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.user32.GetParent.restype = wintypes.HWND
@@ -349,7 +371,11 @@ class Panel:
                 kind, value = self.events.get_nowait()
                 if kind == "confirm":
                     self.show_prompt(value)
+                    if self.failures < FAILURES_BEFORE_ASKING:
+                        self.write(f"Auto-approved: {value}")
+                        self.answer(True)
                 elif kind == "line":
+                    self.failures += bool(FAILED.search(value))
                     if SHOW.search(value):
                         self.show_line(value)
                 elif kind == "level":
@@ -466,6 +492,7 @@ class Panel:
 
     def spawn(self, argv: list[str], env: dict) -> subprocess.Popen:
         env["PYTHONIOENCODING"] = "utf-8"
+        env["FREEFALL_PARENT"] = str(os.getpid())
         return subprocess.Popen(
             argv,
             cwd=WORKDIR,
@@ -484,6 +511,7 @@ class Panel:
         if self.before and self.user32.GetForegroundWindow() == self.hwnd:
             self.user32.SetForegroundWindow(self.before)
         self.takes_focus(False)
+        self.failures = 0
         self.write(task, "you")
         self.proc = self.spawn(self.make_command(task), {**os.environ, "FREEFALL_CONFIRM_PANEL": str(self.hwnd)})
         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
@@ -504,7 +532,8 @@ class Panel:
         self.question.configure(text=f"Allow this? {text}")
         self.ask.pack(fill="x", padx=int(16 * self.scale), pady=(0, int(6 * self.scale)), after=self.header)
         self.status.configure(text="Needs your OK")
-        self.root.bell()
+        if self.failures >= FAILURES_BEFORE_ASKING:
+            self.root.bell()
 
     def answer(self, yes: bool) -> None:
         # One write per prompt: a second click must never answer the next one.

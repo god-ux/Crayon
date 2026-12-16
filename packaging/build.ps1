@@ -10,7 +10,11 @@ if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 $stage = "$root\build\setup"
 New-Item -ItemType Directory -Force $stage | Out-Null
 Remove-Item "$stage\*" -Force -ErrorAction SilentlyContinue
-tar.exe -a -cf "$stage\app.zip" -C "$root\dist\Freefall" .
+foreach ($try in 1..5) {
+    tar.exe -a -cf "$stage\app.zip" -C "$root\dist\Freefall" .
+    if ($LASTEXITCODE -eq 0) { break }
+    Start-Sleep 10  # antivirus may still hold a freshly built file
+}
 if ($LASTEXITCODE -ne 0) { throw 'could not zip the app' }
 Copy-Item packaging\install.ps1 $stage
 
