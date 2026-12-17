@@ -1,17 +1,19 @@
 # Builds dist\FreefallSetup.exe: PyInstaller, then Windows' own IExpress.
+# The app is built in build\app (not dist\Freefall): a copy that was run once
+# can stay locked by other software, e.g. a GPU overlay that loads its DLLs.
 # Needs the repo's .venv with the voice and local-stt extras, and pyinstaller.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Set-Location $root
 
-& .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --log-level WARN --distpath dist --workpath build packaging\freefall_float.spec
+& .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --log-level WARN --distpath build\app --workpath build packaging\freefall_float.spec
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 
 $stage = "$root\build\setup"
 New-Item -ItemType Directory -Force $stage | Out-Null
 Remove-Item "$stage\*" -Force -ErrorAction SilentlyContinue
 foreach ($try in 1..5) {
-    tar.exe -a -cf "$stage\app.zip" -C "$root\dist\Freefall" .
+    tar.exe -a -cf "$stage\app.zip" -C "$root\build\app\Freefall" .
     if ($LASTEXITCODE -eq 0) { break }
     Start-Sleep 10  # antivirus may still hold a freshly built file
 }
