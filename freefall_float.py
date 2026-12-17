@@ -104,8 +104,81 @@ def worker(*args: str) -> list[str]:
     return [str(Path(sys.executable).with_name("python.exe")), "-u", str(Path(__file__).resolve()), *args]
 
 
-def command(task: str) -> list[str]:
-    return worker("--cli", "run", "--live", "--yes-live", "--provider", PROVIDER, "--text", task)
+def command(task: str, provider: str = PROVIDER) -> list[str]:
+    return worker("--cli", "run", "--live", "--yes-live", "--provider", provider, "--text", task)
+
+
+MODELS = [("Haiku", "anthropic:claude-haiku-5-5"), ("Sonnet", "anthropic:claude-sonnet-5-5")]
+SPOKEN_NOTE = (
+    "(This request was spoken and turned into text by speech recognition, which can mishear words: "
+    '"dog" for "dock", "Clod" or "cloud" for "Claude", "note pad" for "Notepad". Read each word by how it '
+    "sounds and by what is on the screen. Letters said one by one (D O C K) spell a word.)"
+)
+SPELLED = re.compile(r"^(?:[A-Za-z][\s.,-]+){2,}[A-Za-z][.!?]?$")
+SAID = re.compile(r'^\s*(say|answer|done) "(.*)"\s*$')
+RESULT = re.compile(r"^\s*result: (\w+)")
+
+
+class Conversation:
+    """The last few requests and what Freefall said back, so a follow-up
+    ("yes", "the second one", "D-O-C-K", "close it") is read in context.
+    Each request runs in a fresh process: without this, every one starts blind."""
+
+    KEEP = 4  # requests remembered
+    FORGET_S = 300.0  # a pause this long starts a new conversation
+    FOLLOW_UP_S = 60.0  # an answer to a question is expected this long
+
+    def __init__(self, clock=time.monotonic) -> None:
+        self.clock = clock
+        self.turns: list[dict] = []
+
+    def begin(self, request: str) -> None:
+        self.turns = [t for t in self.turns if self.clock() - t["t"] < self.FORGET_S][-(self.KEEP - 1) :]
+        self.turns.append({"user": request, "said": [], "status": "", "t": self.clock()})
+
+    def note(self, line: str) -> None:
+        if not self.turns:
+            return
+        turn = self.turns[-1]
+        line = re.sub(r"^\s*(?:\[\s*[\d.]+\]\s*)?(?:cmd [\d.]+\s+)?", "", line)
+        if m := SAID.match(line):
+            text = m.group(2).replace('\\"', '"')[:300]
+            if text not in turn["said"]:
+                turn["said"].append(text)
+        elif m := RESULT.match(line):
+            turn["status"] = m.group(1)
+
+    def end(self) -> None:
+        if self.turns:
+            self.turns[-1]["t"] = self.clock()
+
+    def expects_reply(self) -> bool:
+        """Freefall just asked something, or just finished: what the user says
+        next is most likely meant for it even if it does not sound like a command."""
+        if not self.turns:
+            return False
+        last, age = self.turns[-1], self.clock() - self.turns[-1]["t"]
+        return age < (self.FOLLOW_UP_S if last["status"] == "asked" else 20.0)
+
+    def task(self, request: str, spoken: bool) -> str:
+        recent = [t for t in self.turns if self.clock() - t["t"] < self.FORGET_S]
+        note = f"\n{SPOKEN_NOTE}" if spoken else ""
+        if not recent:
+            return request + note
+        lines = ["Earlier in this conversation (oldest first):"]
+        for t in recent:
+            lines.append(f'- User: "{t["user"]}"')
+            for said in t["said"][-2:]:
+                lines.append(f'  You: "{said}"')
+            if t["status"]:
+                lines.append(f"  ({t['status']})")
+        lines.append(f'Now the user says: "{request}"')
+        lines.append(
+            "Read it as part of this conversation: it may answer your question, correct a misheard word, or say "
+            '"it" or "that" about what came before. Do only what the user now asks; never redo finished steps. '
+            "If an app is already open, use it instead of opening another."
+        )
+        return "\n".join(lines) + note
 
 
 def level(pcm: bytes) -> int:
@@ -121,8 +194,11 @@ def report_misses(pipe) -> None:
     async def reported(*args, **kwargs):
         before = len(pipe.events)
         await final(*args, **kwargs)
-        if not any(event.kind == "final" for event in pipe.events[before:]):
-            print("MISS", flush=True)
+        new = pipe.events[before:]
+        if any(event.kind == "final" for event in new):
+            return
+        ignored = [event.text for event in new if event.kind == "ignored" and event.text]
+        print(("IGNORED\t" + " ".join(ignored[-1].split())) if ignored else "MISS", flush=True)
 
     pipe._final = reported
 
@@ -347,6 +423,7 @@ class Panel:
         self.failures = 0  # failed actions of the current task
         self.missed_at = -MISS_EVERY_S
         self.queued: str | None = None  # heard while busy; runs next
+        self.conversation = Conversation()
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.user32.GetParent.argtypes = [wintypes.HWND]
         self.user32.GetParent.restype = wintypes.HWND
@@ -386,6 +463,10 @@ class Panel:
         self.speed = load_settings().get("speed", "fast")
         self.speed_button = Pill(row, f"Cursor: {self.speed}", self.next_speed, width=px(112), height=px(22))
         self.speed_button.pack(side="right")
+        saved = load_settings().get("model", MODELS[0][0])
+        self.model = saved if saved in dict(MODELS) else MODELS[0][0]
+        self.model_button = Pill(row, f"Model: {self.model}", self.next_model, width=px(112), height=px(22))
+        self.model_button.pack(side="right", padx=(0, px(6)))
         self.mic_note = tk.Label(row, text="Mic off", bg=BG, fg=MUTED, anchor="w", font=(FONT, 9))
         self.mic_note.pack(side="left", fill="x", expand=True)
         self.mic_name, self.sound_at = "", 0.0  # when the mic last picked something up
@@ -435,6 +516,24 @@ class Panel:
         if listening:
             self.toggle_listening()
         self.tick()
+
+    @property
+    def provider(self) -> str:
+        return dict(MODELS).get(self.model, PROVIDER)
+
+    def next_model(self) -> None:
+        names = [name for name, _ in MODELS]
+        self.model = names[(names.index(self.model) + 1) % len(names)]
+        self.model_button.set(f"Model: {self.model}", CARD)
+        self.write(
+            "Sonnet: better at long or tricky requests, slower and about 3x the cost per step."
+            if self.model == "Sonnet"
+            else "Haiku: fast and cheap, fine for most requests."
+        )
+        try:
+            SETTINGS.write_text(json.dumps({**load_settings(), "model": self.model}), encoding="utf-8")
+        except OSError:
+            pass
 
     def next_speed(self) -> None:
         self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)] if self.speed in SPEEDS else "fast"
@@ -527,18 +626,16 @@ class Panel:
                     if self.overlay:
                         self.overlay.pointer(what, float(x), float(y))
                 elif kind == "line":
+                    self.conversation.note(value)
                     self.failures += bool(FAILED.search(value))
                     if SHOW.search(value):
                         self.show_line(value)
                 elif kind == "level":
                     self.show_level(value)
                 elif kind == "miss":
-                    # Keyboard clatter and background noise count as speech that
-                    # could not be read: say so once in a while, never while working.
-                    now = time.monotonic()
-                    if not self.proc and now - self.missed_at > MISS_EVERY_S:
-                        self.missed_at = now
-                        self.write("Didn't catch that. Please say it again.")
+                    pass  # noise with no words in it (keys, a cough): nothing to say about it
+                elif kind == "ignored":
+                    self.ignored(value)
                 elif kind == "ready":
                     self.mic_name, self.sound_at = value, time.monotonic()
                     if not self.proc:
@@ -616,10 +713,30 @@ class Panel:
                 self.events.put(("level", int(text)))
             elif kind == "MISS":
                 self.events.put(("miss", None))
+            elif kind == "IGNORED" and text:
+                self.events.put(("ignored", text))
             elif kind == "ERROR":
                 self.events.put(("line", f"error: microphone: {text}"))
 
-    def heard(self, text: str) -> None:
+    def ignored(self, text: str) -> None:
+        """Words that did not sound like a request. Right after Freefall asked
+        or answered something they are the reply; a spelling is always meant.
+        Otherwise offer them in the box (Enter runs them) instead of guessing."""
+        if not self.listener or self.waiting:
+            return
+        if self.conversation.expects_reply() or SPELLED.match(text.strip()):
+            self.heard(text)
+            return
+        if self.proc:
+            return
+        self.entry.delete(0, "end")
+        self.entry.insert(0, text)
+        now = time.monotonic()
+        if now - self.missed_at > MISS_EVERY_S:
+            self.missed_at = now
+            self.write(f'Heard "{text}". Not sure that was for me: press Enter to run it.')
+
+    def heard(self, text: str, spoken: bool = True) -> None:
         if not self.listener:
             return
         if text.lower().strip(" .!?,") in STOP_WORDS:
@@ -631,7 +748,7 @@ class Panel:
             self.queued = text
             self.write(f"Next: {text}", "you")
         else:
-            self.start(text)
+            self.start(text, spoken=spoken)
 
     # ------------------------------------------------------------------- runs
     def run_typed(self) -> None:
@@ -660,7 +777,7 @@ class Panel:
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
 
-    def start(self, task: str) -> None:
+    def start(self, task: str, spoken: bool = False) -> None:
         if self.proc:
             return
         # Hand the keyboard back to the app the user came from, then stay out
@@ -670,10 +787,17 @@ class Panel:
         self.takes_focus(False)
         self.failures = 0
         self.write(task, "you")
-        env = {**os.environ, "FREEFALL_CONFIRM_PANEL": str(self.hwnd), "FREEFALL_CURSOR_SPEED": self.speed}
+        full = self.conversation.task(task, spoken)
+        self.conversation.begin(task)
+        env = {
+            **os.environ,
+            "FREEFALL_CONFIRM_PANEL": str(self.hwnd),
+            "FREEFALL_CURSOR_SPEED": self.speed,
+            "FREEFALL_FRESH_TASKS": "1",
+        }
         if self.overlay:
             env["FREEFALL_OVERLAY"] = "1"
-        self.proc = self.spawn(self.make_command(task), env)
+        self.proc = self.spawn(self.make_command(full, self.provider), env)
         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
         self.entry.configure(state="disabled")
         self.run_button.set("Stop", RED, "#000000")
@@ -724,6 +848,7 @@ class Panel:
 
     def finished(self, code: int) -> None:
         self.proc = None
+        self.conversation.end()
         self.hide_prompt()
         self.takes_focus(True)
         self.entry.configure(state="normal")
@@ -733,7 +858,7 @@ class Panel:
             self.write(f"Ended with code {code}", "bad")
         if self.queued:
             task, self.queued = self.queued, None
-            self.start(task)
+            self.start(task, spoken=True)
 
     def close(self) -> None:
         self.queued = None

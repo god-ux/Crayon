@@ -179,5 +179,89 @@ def open_target(text: str) -> str:
     if isinstance(found, str):
         raise OSError(found)
     target, name = found
+    if not SCHEME.match(target) and not Path(target).is_dir():
+        # Already running: switch to it. Starting it again opened a new
+        # Notepad on every turn while the model waited to see the first.
+        hwnd = find_open_window(app_exes(target), name)
+        if hwnd and _activate(hwnd):
+            return f"{name} (was already open: switched to it)"
     os.startfile(target)  # noqa: S606 - a Start menu entry, a known folder or a checked link
     return name
+
+
+# Built-ins whose window belongs to another program.
+WINDOW_EXES = {"calc.exe": {"calculatorapp.exe"}, "ms-settings:": {"systemsettings.exe"}}
+
+
+def app_exes(target: str) -> set[str]:
+    """Program names whose windows count as this app already being open."""
+    low = target.lower()
+    if low.endswith(".lnk"):
+        found = shortcut_target(Path(target))
+        low = found.lower() if found else ""
+    base = low.replace("/", "\\").rsplit("\\", 1)[-1]
+    if low.startswith("shell:appsfolder") or not base:
+        return set()
+    return {base} | WINDOW_EXES.get(base, set())
+
+
+def window_matches(exe: str, title: str, exes: set[str], name: str) -> bool:
+    """True when a window (its program and title) is the app being opened."""
+    if exe.lower() in exes:
+        return True
+    want = _norm(name)
+    have = _norm(title)
+    # "Untitled - Notepad", "Claude", "Inbox - Outlook": the app name is the
+    # whole title or its last part.
+    return bool(want) and (have == want or have.endswith(" " + want) and " - " in title)
+
+
+def find_open_window(exes: set[str], name: str) -> int | None:
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    dwmapi = ctypes.WinDLL("dwmapi")
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    found: list[int] = []
+    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def exe_of(hwnd) -> str:
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        handle = kernel32.OpenProcess(0x1000, False, pid.value)
+        if not handle:
+            return ""
+        try:
+            buf, size = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+            ok = kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size))
+            return buf.value.rsplit("\\", 1)[-1] if ok else ""
+        finally:
+            kernel32.CloseHandle(handle)
+
+    def visit(hwnd, _lparam):
+        if not user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, 4):  # GW_OWNER: dialogs and popups
+            return True
+        cloaked = wintypes.DWORD()
+        dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        if cloaked.value:
+            return True
+        length = user32.GetWindowTextLengthW(hwnd)
+        if not length:
+            return True
+        title = ctypes.create_unicode_buffer(length + 1)
+        user32.GetWindowTextW(hwnd, title, length + 1)
+        if window_matches(exe_of(hwnd), title.value, exes, name):
+            found.append(hwnd)
+            return False
+        return True
+
+    user32.EnumWindows(proc(visit), 0)
+    return found[0] if found else None
+
+
+def _activate(hwnd: int) -> bool:
+    from .focus import WindowsFrontApp
+
+    return WindowsFrontApp().activate(hwnd)

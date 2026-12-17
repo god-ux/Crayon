@@ -141,3 +141,51 @@ def test_a_clipboard_that_cannot_be_used_falls_back_to_typing():
     executor.paster = lambda text, press: False
     asyncio.run(executor.execute(Command("type", {"text": "x" * 40}, "type", 0), None))
     assert Sink.posted and all(e.kind == "unicode" for e in Sink.posted)
+
+
+@pytest.mark.parametrize(
+    "exe,title,match",
+    [
+        ("Notepad.exe", "Untitled - Notepad", True),
+        ("notepad.exe", "anything", True),
+        ("Claude.exe", "Claude", True),
+        ("chrome.exe", "Notepad tips - Google Chrome", False),
+        ("explorer.exe", "Notepad++ folder", False),
+        ("CalculatorApp.exe", "Calculator", True),
+    ],
+)
+def test_an_open_window_is_recognised_by_program_or_title(exe, title, match):
+    exes = winopen.app_exes("notepad.exe") if "otepad" in title or exe.lower() == "notepad.exe" else set()
+    name = "notepad" if exes else ("Claude" if "Claude" in title else "Calculator" if "Calc" in exe else "x")
+    if "Calc" in exe:
+        exes = winopen.app_exes("calc.exe")
+    assert winopen.window_matches(exe, title, exes, name) is match
+
+
+def test_open_switches_to_a_running_app_instead_of_starting_another(monkeypatch):
+    started, switched = [], []
+    monkeypatch.setattr(winopen.sys, "platform", "win32")
+    monkeypatch.setattr(winopen, "resolve", lambda text: ("notepad.exe", "notepad"))
+    monkeypatch.setattr(winopen.os, "startfile", lambda target: started.append(target), raising=False)
+    monkeypatch.setattr(winopen, "find_open_window", lambda exes, name: 42)
+    monkeypatch.setattr(winopen, "_activate", lambda hwnd: switched.append(hwnd) or True)
+    assert "already open" in winopen.open_target("notepad")
+    assert switched == [42] and started == []
+    monkeypatch.setattr(winopen, "find_open_window", lambda exes, name: None)
+    assert winopen.open_target("notepad") == "notepad" and started == ["notepad.exe"]
+
+
+def test_links_and_folders_always_open(monkeypatch, tmp_path):
+    started = []
+    monkeypatch.setattr(winopen.sys, "platform", "win32")
+    monkeypatch.setattr(winopen.os, "startfile", lambda target: started.append(target), raising=False)
+    monkeypatch.setattr(winopen, "find_open_window", lambda exes, name: pytest.fail("not for links"))
+    monkeypatch.setattr(winopen, "resolve", lambda text: ("https://example.com", "https://example.com"))
+    winopen.open_target("https://example.com")
+    monkeypatch.setattr(winopen, "resolve", lambda text: (str(tmp_path), "Downloads"))
+    winopen.open_target("downloads")
+    assert started == ["https://example.com", str(tmp_path)]
+
+
+def test_the_windows_prompt_says_open_switches():
+    assert "switches to the app if it is already open" in system_prompt(platform="windows", opens=True)

@@ -816,7 +816,12 @@ async def _run_async(args, cfg: Config) -> int:
         confirmations=cfg.confirmations and not getattr(args, "no_confirm", False),
         fast_path=cfg.risk_fast_path,
     )
-    tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
+    # The floating window runs one request per process: old queued tasks in
+    # the shared store would be shown to the model as if still wanted.
+    if os.environ.get("FREEFALL_FRESH_TASKS"):
+        tasks = TaskStore(session=tele.session_id)
+    else:
+        tasks = TaskStore(Path(cfg.data_dir) / "tasks.sqlite", session=tele.session_id)
     from .act.ax import element_chain
     from .act.focus import make_front_app
 
