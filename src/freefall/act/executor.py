@@ -67,6 +67,10 @@ class Executor:
         # queue and cannot be recalled, so a slow app (Notepad) keeps "typing"
         # long after a stop unless we feed it no faster than it drains.
         self.type_pace_s = 0.0
+        # Pastes long text in one go (act/winpaste.py): paster(text, press_paste)
+        # returns False when it could not and the text must be typed.
+        self.paster: Callable[[str, Callable[[], None]], bool] | None = None
+        self.paste_min_chars = 12
         self.cursor_now: Callable[[], tuple[float, float]] | None = None
         self.on_pointer: Callable[[str, float, float], None] | None = None
         self.held = HeldState()
@@ -100,6 +104,10 @@ class Executor:
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
             return res
+        if await self._paste(cmd, res):
+            res.posted_t = self.clock.now()
+            res.injected = res.error is None
+            return res
         try:
             mapping = Mapping.for_frame(frame) if frame is not None else None
             res.events = plan_events(cmd, mapping, deepcopy(self.held))
@@ -116,6 +124,25 @@ class Executor:
         res.posted_t = self.clock.now()
         res.injected = self.live and res.error is None
         return res
+
+    async def _paste(self, cmd: Command, res: ExecResult) -> bool:
+        """Long `type` text as one paste. True: handled (res.error says if it failed)."""
+        text = cmd.args.get("text", "") if cmd.verb == "type" else ""
+        if not (self.live and self.paster and len(text) >= self.paste_min_chars) or self.killswitch.stopped:
+            return False
+        if self.held.keys:  # a held modifier would turn the paste into another shortcut
+            return False
+
+        def press() -> None:
+            for kind, key in (("key_down", "control"), ("key_down", "v"), ("key_up", "v"), ("key_up", "control")):
+                self.backend.post(OSEvent(kind, key=key))
+
+        try:
+            if not await asyncio.to_thread(self.paster, text, press):
+                return False
+        except Exception as exc:
+            res.error = str(exc)
+        return True
 
     async def _post_events(self, res: ExecResult) -> None:
         prev: OSEvent | None = None

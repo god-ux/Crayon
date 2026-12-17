@@ -225,6 +225,7 @@ class Overlay:
         self.win.after(16, self.frame)
 
 
+MISS_EVERY_S = 20.0  # at most one "didn't catch that" this often
 HANGOVER_MS = 1600  # silence that ends what you said
 
 
@@ -344,6 +345,7 @@ class Panel:
         self.events: queue.Queue = queue.Queue()
         self.waiting = False  # a safety prompt is open
         self.failures = 0  # failed actions of the current task
+        self.missed_at = -MISS_EVERY_S
         self.queued: str | None = None  # heard while busy; runs next
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
         self.user32.GetParent.argtypes = [wintypes.HWND]
@@ -531,7 +533,12 @@ class Panel:
                 elif kind == "level":
                     self.show_level(value)
                 elif kind == "miss":
-                    self.write("Didn't catch that. Please say it again.")
+                    # Keyboard clatter and background noise count as speech that
+                    # could not be read: say so once in a while, never while working.
+                    now = time.monotonic()
+                    if not self.proc and now - self.missed_at > MISS_EVERY_S:
+                        self.missed_at = now
+                        self.write("Didn't catch that. Please say it again.")
                 elif kind == "ready":
                     self.mic_name, self.sound_at = value, time.monotonic()
                     if not self.proc:

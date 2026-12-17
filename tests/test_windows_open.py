@@ -99,3 +99,45 @@ def test_typing_is_paced_so_a_stop_lands_before_the_text_is_queued():
     result = asyncio.run(run())
     assert result.error == "stopped by kill switch"
     assert 0 < len(sink.posted) < 8
+
+
+def test_long_text_is_pasted_once_and_short_text_is_typed():
+    class Sink:
+        def __init__(self):
+            self.posted = []
+
+        def post(self, ev):
+            self.posted.append(ev)
+
+    pasted = []
+
+    def paster(text, press):
+        pasted.append(text)
+        press()
+        return True
+
+    sink = Sink()
+    executor = Executor(sink, SessionClock(), live=True)
+    executor.paster = paster
+    long_text = "Tigers are the largest wild cats."
+    result = asyncio.run(executor.execute(Command("type", {"text": long_text}, "type", 0), None))
+    assert pasted == [long_text] and not result.error and result.injected
+    assert [(e.kind, e.key) for e in sink.posted] == [
+        ("key_down", "control"), ("key_down", "v"), ("key_up", "v"), ("key_up", "control")
+    ]
+    sink.posted.clear()
+    asyncio.run(executor.execute(Command("type", {"text": "hi"}, "type", 0), None))
+    assert pasted == [long_text] and sink.posted and all(e.kind == "unicode" for e in sink.posted)
+
+
+def test_a_clipboard_that_cannot_be_used_falls_back_to_typing():
+    class Sink:
+        posted: list = []
+
+        def post(self, ev):
+            self.posted.append(ev)
+
+    executor = Executor(Sink(), SessionClock(), live=True)
+    executor.paster = lambda text, press: False
+    asyncio.run(executor.execute(Command("type", {"text": "x" * 40}, "type", 0), None))
+    assert Sink.posted and all(e.kind == "unicode" for e in Sink.posted)

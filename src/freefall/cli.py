@@ -772,6 +772,9 @@ async def _run_async(args, cfg: Config) -> int:
         from .act.winopen import open_target
 
         executor.opener = open_target
+        from .act.winpaste import paste
+
+        executor.paster = paste
         executor.type_pace_s = 0.08  # about 250 characters a second: an app can keep up, and a stop lands
     if os.environ.get("FREEFALL_OVERLAY"):
         # The floating window draws where the pointer goes (freefall_float.py).
