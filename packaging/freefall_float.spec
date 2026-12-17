@@ -7,7 +7,7 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metada
 root = Path(SPECPATH).parent
 icon = str(root / "packaging" / "freefall.ico")
 
-datas, binaries, hidden = [(icon, ".")], [], collect_submodules("freefall")
+datas, binaries, hidden = [(icon, ".")], [], collect_submodules("freefall") + ["crayon_ui"]
 for package in ("freefall", "onnx_asr", "onnxruntime", "sounddevice", "_sounddevice_data"):
     d, b, h = collect_all(package)
     datas, binaries, hidden = datas + d, binaries + b, hidden + h

@@ -60,10 +60,15 @@ def test_a_reply_is_expected_only_soon_after():
     convo.begin("open notepad")
     convo.note("result: done after 1 turn(s)")
     convo.end()
-    clock.now += 10
+    clock.now += 2
+    assert not convo.expects_reply()  # finished: new speech must sound like a request or name Crayon
+    convo.begin("open the dog")
+    convo.note("result: asked after 1 turn(s): which dock?")
+    convo.end()
+    clock.now += 30
     assert convo.expects_reply()
-    clock.now += 15
-    assert not convo.expects_reply()  # done 25 s ago: new speech needs to sound like a request
+    clock.now += 40
+    assert not convo.expects_reply()
 
 
 def test_said_lines_are_kept_once_and_answers_too():

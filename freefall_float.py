@@ -115,6 +115,22 @@ SPOKEN_NOTE = (
     "sounds and by what is on the screen. Letters said one by one (D O C K) spell a word.)"
 )
 SPELLED = re.compile(r"^(?:[A-Za-z][\s.,-]+){2,}[A-Za-z][.!?]?$")
+APP_NAME = "Crayon"
+# "Crayon, open Notepad", "hey Crayon ...": the name makes anything a request.
+# Speech recognition also writes it as these.
+NAME = re.compile(
+    r"^\s*(?:(?:hey|hi|ok|okay|yo)[\s,]+)?(?:crayon|crayons|cray[\s-]on|krayon|kreon|creon|crayola)\b[\s,.:;!?-]*",
+    re.I,
+)
+
+
+def called_by_name(text: str) -> str | None:
+    """The request after the name ("" when only the name was said), None
+    when the name was not said first."""
+    m = NAME.match(text)
+    return text[m.end() :].strip() if m else None
+
+
 SAID = re.compile(r'^\s*(say|answer|done) "(.*)"\s*$')
 RESULT = re.compile(r"^\s*result: (\w+)")
 
@@ -158,7 +174,9 @@ class Conversation:
         if not self.turns:
             return False
         last, age = self.turns[-1], self.clock() - self.turns[-1]["t"]
-        return age < (self.FOLLOW_UP_S if last["status"] == "asked" else 20.0)
+        # Only after a question: after a finished task, chat in the room must
+        # not start the next one.
+        return last["status"] == "asked" and age < self.FOLLOW_UP_S
 
     def task(self, request: str, spoken: bool) -> str:
         recent = [t for t in self.turns if self.clock() - t["t"] < self.FORGET_S]
@@ -729,12 +747,11 @@ class Panel:
             return
         if self.proc:
             return
-        self.entry.delete(0, "end")
-        self.entry.insert(0, text)
+        # Never put it in the text box: the next paste or Enter would act on it.
         now = time.monotonic()
         if now - self.missed_at > MISS_EVERY_S:
             self.missed_at = now
-            self.write(f'Heard "{text}". Not sure that was for me: press Enter to run it.')
+            self.write(f'Heard "{text}". Say "{APP_NAME}" first if that was for me.')
 
     def heard(self, text: str, spoken: bool = True) -> None:
         if not self.listener:
@@ -886,6 +903,13 @@ def main() -> int:
     kernel32.CreateMutexW(None, False, "FreefallFloatWindow")
     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
         return 0
+    if not os.environ.get("FREEFALL_TK"):
+        try:
+            import crayon_ui
+        except ImportError:
+            crayon_ui = None
+        if crayon_ui is not None:
+            return crayon_ui.run()
     ctypes.WinDLL("shcore").SetProcessDpiAwareness(1)  # sharp text on scaled displays
     root = tk.Tk()
     if not os.environ.get("ANTHROPIC_API_KEY"):
