@@ -35,6 +35,7 @@ _WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser addres
 - On this computer ctrl is the shortcut key. win (also called cmd) is the Windows key: press it alone, never in a shortcut.
 - Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
+- In type "...", write each backslash of a path twice: type "C:\\\\Users\\\\me\\\\new.txt". A single \\n is a new line and \\t a tab.
 - Shift+Delete deletes files permanently and asks for confirmation. Never use destructive cmd or PowerShell commands."""
 _WINDOWS_START_LINE = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."""
 _WINDOWS_OPEN_LINES = """- To open an app, a folder (Downloads, Documents, Desktop, Pictures) or a link, write open "Name" (open "Notepad", open "Chrome", open "Downloads", open "https://example.com"). It starts at once, or switches to the app if it is already open: never press win and type the name, and never open the same app twice in one task (a second open is not needed when the first worked). Never open an app while the task is to close it: when it is gone, write done. Do not wait after open; the next screenshot shows the result.
