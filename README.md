@@ -1,3 +1,118 @@
+<h1 align="center">Crayon</h1>
+
+<p align="center"><b>Talk to your Windows PC. It clicks, types and opens things for you.</b></p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/model-Claude%20Haiku%20%7C%20Sonnet-d97757" alt="Claude Haiku or Sonnet">
+  <img src="https://img.shields.io/badge/speech-on%20your%20PC-34d399" alt="Speech recognition runs on your PC">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="License: MIT"></a>
+  <a href="https://github.com/walidboulanouar/freefall"><img src="https://img.shields.io/badge/fork%20of-Freefall-555" alt="Fork of Freefall"></a>
+</p>
+
+<p align="center">
+  <img src="assets/crayon-window.png" alt="The Crayon window: a dark rounded panel with a glowing voice orb, a conversation feed and switches for typing, the microphone, the model and cursor speed." width="380">
+</p>
+
+**Crayon** is a Windows-first fork of [Freefall](https://github.com/walidboulanouar/freefall), the open-source voice and screen agent. Say *"Crayon, open Notepad and write a short article about tigers"* and watch it happen: Crayon looks at your screen, plans with Claude and moves the real mouse and keyboard. Upstream Freefall is built for macOS; this fork makes the whole loop work on Windows and wraps it in a floating window you can leave on screen all day.
+
+## What this fork adds
+
+| | |
+|---|---|
+| **Floating window** | A frameless, always-on-top panel with a voice orb that follows your voice and swirls while Crayon works. It shrinks to a small bar when you want it out of the way. |
+| **Always listening** | Speech is turned into text on your PC (Parakeet, offline). Start with **"Crayon, ..."** and it always acts. Anything it is unsure about shows up as a bubble you can tap to run, so talk in the room does not start tasks. |
+| **Remembers the conversation** | Follow-ups work: *"Which one?"*, *"the second one"*, *"no, the dock"*, or spelling a word letter by letter. |
+| **Opens apps directly** | `open "Chrome"` starts Start menu and Store apps, known folders and links in one step, and switches to an app that is already open instead of opening it twice. Shells and admin tools are never opened this way. |
+| **Typing that lands** | Long text is pasted in one go (your clipboard is put back afterwards), so slow apps no longer drop or repeat letters. |
+| **Stays out of your way** | Clicking the window never steals focus from the app Crayon is working in. The window and the on-screen glow are left out of the screenshots the model sees. |
+| **On-screen glow** | A soft border on every monitor while Crayon works, and a ripple where it clicks. |
+| **Model switch** | Haiku (fast, cheap) or Sonnet (better at long or tricky requests). |
+| **Cursor speed** | Slow, normal, fast or instant pointer movement, so you can follow what it does. |
+| **Admin apps** | Apps that run as administrator (CPU-Z, some installers) block input from ordinary programs. Crayon says so and offers to restart itself as administrator; Windows asks you first. |
+| **Installer** | A per-user installer (`FreefallSetup.exe`): no admin rights, Crayon shortcuts in the Start menu and on the Desktop, listed in Settings > Apps. |
+
+## Install
+
+You need Windows 10 or 11 and an [Anthropic API key](https://console.anthropic.com/).
+
+**Build the installer yourself** (Python 3.12 or 3.13):
+
+```powershell
+git clone https://github.com/god-ux/freefall
+cd freefall
+git checkout fix/windows-confirm-prompt
+py -3.13 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,voice,local-stt]" PySide6-Essentials pyinstaller
+.\.venv\Scripts\freefall.exe speech-model install parakeet:v3   # the offline speech model, about 670 MB
+powershell -ExecutionPolicy Bypass -File packaging\build.ps1
+```
+
+Then run `dist\FreefallSetup.exe`. On first start Crayon asks for your key and keeps it in `%USERPROFILE%\.freefall\.env`.
+
+**Or run it from source** without installing: put `ANTHROPIC_API_KEY=...` in a `.env` file in the repo and double-click `Start-FreefallFloat.cmd`.
+
+The installer is not code-signed yet, so Windows SmartScreen shows "unknown publisher" the first time.
+
+## Using Crayon
+
+- **Talk:** *"Crayon, open Chrome and search for weather in Paris."* Saying *"Crayon"* alone gets a *"Yes?"*, and your next sentence is the request.
+- **Type:** switch on **Type** at the bottom left. The text box and Run button appear only then.
+- **Stop:** say *"stop"*, click the orb or the red square, press **Esc twice**, or press the global shortcut.
+- **Shortcut:** `Ctrl+Alt+Space` (or `Ctrl+Alt+F` / `Alt+Shift+F` if another app took it) brings Crayon up or stops a task.
+- **Mic:** the orb pulses with your voice. If it stays still, Crayon tells you the microphone looks muted.
+- **Small mode:** the minus button folds Crayon into a small bar; click the bar to open it again.
+
+## Safety, read this
+
+Crayon controls your real mouse and keyboard.
+
+- **Actions are approved automatically.** Crayon does not stop to ask before sending, deleting or paying. Approve and Deny buttons come back only after 4 failed actions in one task. Stop it at any time with Esc twice or by saying "stop".
+- Moving the mouse or typing yourself takes control back immediately.
+- Text on the screen is treated as data, never as instructions, but a misheard sentence or someone else talking can still start a task. Use the name ("Crayon, ...") to be sure.
+- Crayon never answers Windows' own administrator prompts. You do.
+
+## What leaves your PC
+
+- **Screenshots** of your screen go to Anthropic while a task runs (that is how Claude sees what to do). Crayon's own window and glow are left out of them.
+- **Your voice never leaves your PC**: it is transcribed locally. Only the text of your request is sent.
+- Task logs stay in `%USERPROFILE%\.freefall\runs`.
+
+## How it works
+
+```
+ microphone --> Parakeet (local speech-to-text) --> Crayon window
+                                                     |  request + recent conversation
+                                                     v
+ screen capture --> Freefall brain --(screenshot + request)--> Claude
+                         |  command lines: open, click, type, press, scroll
+                         v
+              safety gate --> Windows input (SendInput) --> your apps
+```
+
+The Crayon window (`crayon_ui.py`, Qt) starts one Freefall run per request (`freefall run --live`) and reads its output. Windows-specific pieces live in `src/freefall/act/`: `winopen.py` (open apps by name), `winpaste.py` (paste long text), `winadmin.py` (detect admin windows) and `focus.py` (keep the target window in front).
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -p no:cacheprovider
+```
+
+The Crayon window is tested offscreen with a stand-in worker, so the tests make no model calls and cost nothing.
+
+## Roadmap
+
+- Read Windows' list of on-screen controls (UI Automation) so Crayon clicks buttons by name instead of by pixel: fewer steps and fewer mistakes.
+- A trained "Crayon" wake word.
+- Signed installer and a published release.
+- Frosted-glass (Mica) window background.
+
+## Credits
+
+Crayon is built on [Freefall](https://github.com/walidboulanouar/freefall) by Walid Boulanouar and contributors, under the MIT license. Everything below this line is the upstream Freefall README, kept for reference; it describes the macOS app and the full command line.
+
+---
+
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/freefall-logo-dark.png">
