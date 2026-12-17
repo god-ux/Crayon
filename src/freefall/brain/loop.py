@@ -170,6 +170,9 @@ class BrainConfig:
     draw_visible: bool = False
     # The Freefall app client runs the lines: it can `open "Name"` (prompt.py).
     app_client: bool = False
+    # The runner can start an app, folder or link by name (`open "Name"`) on
+    # Windows, so the planner is told to use it instead of the Start menu.
+    opens: bool = False
     # Background mode: input goes to one app's pid, so global shortcuts
     # (Spotlight, Start, the app switcher) never reach the system. They are
     # refused here with feedback, and the rest of that turn is skipped: its
@@ -1689,6 +1692,7 @@ class Brain:
             platform=self.cfg.platform,
             language=self.cfg.language,
             app_client=self.cfg.app_client,
+            opens=self.cfg.opens,
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )

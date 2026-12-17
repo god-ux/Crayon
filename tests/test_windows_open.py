@@ -1,0 +1,77 @@
+"""`open "Name"` on Windows: Start menu apps, known folders and links, never shells."""
+
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+
+from freefall.act import winopen
+from freefall.act.executor import Executor
+from freefall.brain.prompt import system_prompt
+from freefall.clock import SessionClock
+from freefall.commands import Command
+
+
+@pytest.fixture
+def menu(tmp_path):
+    for name in ("Google Chrome", "Microsoft Edge", "Notepad++", "Windows Terminal", "PowerShell 7", "Uninstall Chrome"):
+        (tmp_path / "Sub" / f"{name}.lnk").parent.mkdir(exist_ok=True)
+        (tmp_path / "Sub" / f"{name}.lnk").write_text("")
+    return [tmp_path]
+
+
+def test_best_start_menu_match_wins(menu):
+    assert winopen.find_shortcut("chrome", menu).stem == "Google Chrome"
+    assert winopen.find_shortcut("google chrome", menu).stem == "Google Chrome"
+    assert winopen.find_shortcut("edge", menu).stem == "Microsoft Edge"
+    assert winopen.find_shortcut("nothing like it", menu) is None
+
+
+def test_shells_and_uninstallers_are_never_opened(menu):
+    for name in ("cmd", "PowerShell", "terminal", "Windows Terminal", "regedit", "run"):
+        assert isinstance(winopen.resolve(name, menu), str), name
+    assert "uninstall" not in winopen.find_shortcut("chrome", menu).stem.lower()
+
+
+def test_built_ins_links_and_folders(menu, tmp_path, monkeypatch):
+    assert winopen.resolve("Notepad", menu) == ("notepad.exe", "notepad")
+    assert winopen.resolve("https://example.com", menu) == ("https://example.com", "https://example.com")
+    monkeypatch.setattr(winopen.Path, "home", lambda: tmp_path)
+    (tmp_path / "Downloads").mkdir()
+    assert winopen.resolve("downloads", menu) == (str(tmp_path / "Downloads"), "Downloads")
+
+
+def test_unknown_names_say_why(menu):
+    assert "was found" in winopen.resolve("flux capacitor", menu)
+
+
+def test_executor_opens_through_the_opener():
+    opened = []
+    executor = Executor(object(), SessionClock(), live=True)
+    executor.opener = lambda text: opened.append(text) or "Notepad"
+    result = asyncio.run(executor.execute(Command("open", {"text": "notepad"}, 'open "notepad"', 0), None))
+    assert opened == ["notepad"] and result.opened_app == "Notepad" and result.injected and not result.error
+
+
+def test_executor_reports_a_failed_open():
+    def fail(text):
+        raise OSError("no app named x")
+
+    executor = Executor(object(), SessionClock(), live=True)
+    executor.opener = fail
+    result = asyncio.run(executor.execute(Command("open", {"text": "x"}, 'open "x"', 0), None))
+    assert result.error == "no app named x" and not result.injected
+
+
+def test_without_an_opener_open_still_needs_the_app():
+    executor = Executor(object(), SessionClock(), live=True)
+    result = asyncio.run(executor.execute(Command("open", {"text": "x"}, 'open "x"', 0), None))
+    assert result.error == "open needs the Freefall app client"
+
+
+def test_prompt_teaches_open_only_when_the_runner_can():
+    on = system_prompt(platform="windows", opens=True)
+    off = system_prompt(platform="windows")
+    assert 'open "Notepad"' in on and "never press win and type the name" in on
+    assert "open " not in off.split("How to work:")[1].split("Click the center")[0].replace("open Start", "")

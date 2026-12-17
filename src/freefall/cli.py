@@ -768,6 +768,10 @@ async def _run_async(args, cfg: Config) -> int:
 
     executor.speed = cursor_speed(os.environ.get("FREEFALL_CURSOR_SPEED"))
     executor.cursor_now = cursor_position
+    if live and sys.platform == "win32":
+        from .act.winopen import open_target
+
+        executor.opener = open_target
     if os.environ.get("FREEFALL_OVERLAY"):
         # The floating window draws where the pointer goes (freefall_float.py).
         executor.on_pointer = lambda kind, x, y: print(f"OVERLAY\t{kind}\t{x:.0f}\t{y:.0f}", flush=True)
@@ -837,6 +841,7 @@ async def _run_async(args, cfg: Config) -> int:
             coordinate_space=cfg.coordinate_space,
             language=cfg.stt_language,
             dry_run=not live,
+            opens=live and sys.platform == "win32",
             show_events=not args.quiet,
         ),
     )

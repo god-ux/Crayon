@@ -36,6 +36,12 @@ _WINDOWS_SHORTCUTS = """- Press win to open Start, ctrl+l for the browser addres
 - Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
 - Use ctrl+c and ctrl+v for the clipboard. press del removes the next character, press backspace the previous one.
 - Shift+Delete deletes files permanently and asks for confirmation. Never use destructive cmd or PowerShell commands."""
+_WINDOWS_START_LINE = """- Press win to open Start, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps."""
+_WINDOWS_OPEN_LINES = """- To open an app, a folder (Downloads, Documents, Desktop, Pictures) or a link, write open "Name" (open "Notepad", open "Chrome", open "Downloads", open "https://example.com"). It starts at once: never press win and type the name. Do not wait after open; the next screenshot shows the result.
+- ctrl+l focuses the browser address bar, ctrl+t opens a new tab and alt+tab switches apps. Do not add wait lines unless the screen needs time: your next turn already comes after the screen settles."""
+OPEN_COMMAND_LINE_WINDOWS = (
+    'open "Name"               (start an app or folder: open "Notepad", open "Downloads"; or a link: open "https://example.com")\n'
+)
 _LINUX_SHORTCUTS = """- Press win (the Super key) to open the app search, ctrl+l for the browser address bar, ctrl+t for a new tab and alt+tab to switch apps.
 - On this computer ctrl is the shortcut key. win (also called cmd) is the Super key: press it alone, never in a shortcut.
 - Use app menus by keyboard, never by clicking the menu bar: press the item's shortcut (ctrl+o, ctrl+s), or press alt to reach the menu bar, then the arrow keys and return.
@@ -259,6 +265,7 @@ def system_prompt(
     app_client: bool = False,
     draw: bool = True,
     draw_visible: bool = False,
+    opens: bool = False,
 ) -> str:
     """The planner prompt in the coordinate space the model writes.
 
@@ -283,6 +290,10 @@ def system_prompt(
     if app_client and not guide and platform == "macos":
         prompt = prompt.replace(_MAC_SPOTLIGHT_LINE, _MAC_OPEN_LINES).replace(
             "wait MS ", OPEN_COMMAND_LINE + "wait MS ", 1
+        )
+    if opens and not guide and platform == "windows":
+        prompt = prompt.replace(_WINDOWS_START_LINE, _WINDOWS_OPEN_LINES).replace(
+            "wait MS ", OPEN_COMMAND_LINE_WINDOWS + "wait MS ", 1
         )
     if not draw:
         prompt = prompt.replace(DRAW_SECTION, "")

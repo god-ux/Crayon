@@ -60,6 +60,9 @@ class Executor:
         # a hook told of every pointer event before it is posted (the floating
         # window draws them).
         self.speed = 0.0
+        # Starts an app, folder or link by name where the platform can (Windows,
+        # act/winopen.py); None leaves `open` to the Freefall app client.
+        self.opener: Callable[[str], str] | None = None
         self.cursor_now: Callable[[], tuple[float, float]] | None = None
         self.on_pointer: Callable[[str, float, float], None] | None = None
         self.held = HeldState()
@@ -75,8 +78,17 @@ class Executor:
             res.error = "element commands need a client with an element table"
             return res
         if cmd.verb == "open" and self.live:
-            # Opening apps and folders is done by the Freefall app client.
-            res.error = "open needs the Freefall app client"
+            if self.opener is None:
+                # Opening apps and folders is done by the Freefall app client.
+                res.error = "open needs the Freefall app client"
+                return res
+            try:
+                res.opened_app = await asyncio.to_thread(self.opener, cmd.args["text"])
+            except Exception as exc:
+                res.error = str(exc)
+                return res
+            res.injected = True
+            res.posted_t = self.clock.now()
             return res
         if cmd.verb == "copy" and self.live:
             res.error = "copy needs the Freefall app client"
