@@ -14,6 +14,25 @@ from ..types import Frame
 from .events import HeldState, OSEvent, plan_events, release_all
 from .mapping import Mapping
 
+# How fast a live pointer glides to its target, in pixels per second
+# (FREEFALL_CURSOR_SPEED: a name below, or a number). Instant jumps, as before.
+CURSOR_SPEEDS = {"slow": 700.0, "normal": 2000.0, "fast": 6000.0, "instant": 0.0}
+GLIDE_STEP_S = 0.008
+MAX_GLIDE_S = 1.5  # a long trip never takes longer than this, whatever the speed
+
+
+def cursor_speed(value: str | None) -> float:
+    """Pixels per second for a speed name or number; 0 is instant. Unknown
+    values mean instant, the behaviour before this setting existed."""
+    value = (value or "instant").strip().lower()
+    if value in CURSOR_SPEEDS:
+        return CURSOR_SPEEDS[value]
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        return 0.0
+
+
 INPUT_VERBS = {"move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "wait"}
 
 
@@ -37,6 +56,12 @@ class Executor:
         self.killswitch = killswitch or KillSwitch()
         self.live = live
         self.user_event_count: Callable[[], int] | None = None
+        # Live pointer glide (px/s, 0 = jump) and where the cursor is now; and
+        # a hook told of every pointer event before it is posted (the floating
+        # window draws them).
+        self.speed = 0.0
+        self.cursor_now: Callable[[], tuple[float, float]] | None = None
+        self.on_pointer: Callable[[str, float, float], None] | None = None
         self.held = HeldState()
         # Where the last posted pointer event went, and where the held mouse
         # button went down: release_all lets go there.
@@ -93,6 +118,12 @@ class Executor:
             if self.killswitch.stopped:
                 res.error = "stopped by kill switch"
                 break
+            if self.live and ev.kind == "mouse_move" and ev.x is not None and ev.y is not None:
+                if not await self._glide(ev.x, ev.y):
+                    res.error = "stopped by kill switch" if self.killswitch.stopped else "pointer interrupted by user input"
+                    break
+            if self.on_pointer is not None and ev.x is not None and ev.y is not None and ev.kind != "sleep":
+                self.on_pointer(ev.kind, ev.x, ev.y)
             self.backend.post(ev)
             posted = index
             if self.live and ev.kind == "unicode":
@@ -122,6 +153,35 @@ class Executor:
         if self.live and res.error:
             # The CLI reports these events as posted. Omit the unsent tail.
             del res.events[posted:]
+
+    async def _glide(self, x: float, y: float) -> bool:
+        """Move the pointer to (x, y) at `speed` instead of jumping. False if
+        the kill switch stopped it on the way. Moves are tagged as ours, so
+        they are not mistaken for the user's."""
+        if self.speed <= 0:
+            return True
+        start = None
+        if self.cursor_now is not None:  # the real cursor: the user may have moved it
+            try:
+                start = self.cursor_now()
+            except Exception:
+                start = None
+        start = start or self.pointer
+        if start is None:
+            return True
+        taken_over = self.user_event_count() if self.user_event_count else 0
+        dx, dy = x - start[0], y - start[1]
+        seconds = min(MAX_GLIDE_S, (dx * dx + dy * dy) ** 0.5 / self.speed)
+        steps = int(seconds / GLIDE_STEP_S)
+        for i in range(1, steps):
+            if self.killswitch.stopped or (self.user_event_count and self.user_event_count() != taken_over):
+                return False
+            px, py = start[0] + dx * i / steps, start[1] + dy * i / steps
+            if self.on_pointer is not None:
+                self.on_pointer("mouse_move", px, py)
+            self.backend.post(OSEvent("mouse_move", px, py))
+            await asyncio.sleep(GLIDE_STEP_S)
+        return True
 
     def release_all(self) -> list[OSEvent]:
         """Let go of every held key and button: Esc twice, a stop, a failed

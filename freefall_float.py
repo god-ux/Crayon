@@ -11,6 +11,7 @@ from __future__ import annotations
 import array
 import codecs
 import ctypes
+import json
 import math
 import os
 import queue
@@ -36,6 +37,13 @@ STT = "parakeet:v3"
 # many actions of one task have failed; after that Approve and Deny are shown.
 FAILURES_BEFORE_ASKING = 4
 FAILED = re.compile(r"SKIPPED|REFUSED|\bfailed\b")
+SETTINGS = HOME / "float.json"
+SPEEDS = ["slow", "normal", "fast", "instant"]
+# The first of these another app has not already taken: (name, modifiers, key).
+HOTKEYS = [("Ctrl+Alt+Space", 0x3, 0x20), ("Ctrl+Alt+F", 0x3, 0x46), ("Alt+Shift+F", 0x5, 0x46)]
+MOD_NOREPEAT, WM_HOTKEY = 0x4000, 0x312
+WS_EX_TRANSPARENT, WS_EX_LAYERED, WS_EX_TOOLWINDOW = 0x20, 0x80000, 0x80
+KEY = "#010101"  # the overlay's see-through colour
 STOP_WORDS = {"stop", "cancel", "stop it", "freefall stop"}
 PROMPT = re.compile(r"\[confirm\] (.*?) Run it\? \[y/N\] ", re.S)
 # Output lines worth showing; the timing tables are left to the run log.
@@ -133,6 +141,88 @@ def exit_with_window() -> None:
     if handle:
         kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
     os._exit(0)
+
+
+def load_settings() -> dict:
+    try:
+        return json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def blend(colour: str, amount: float) -> str:
+    """`colour` faded towards the overlay's see-through colour."""
+    a = [int(colour[i : i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(c * amount + 1 * (1 - amount)):02x}" for c in a)
+
+
+class Overlay:
+    """A click-through, always-on-top layer over the whole screen that shows
+    where Freefall's pointer is and rings every click. Left out of screen
+    captures, so the model never sees it."""
+
+    LINGER_S = 1.6
+    RIPPLE_S = 0.45
+
+    def __init__(self, root: tk.Tk, scale: float) -> None:
+        self.root, self.scale = root, scale
+        self.win = tk.Toplevel(root, bg=KEY)
+        self.win.withdraw()  # shown only once it can no longer take focus
+        self.win.overrideredirect(True)
+        width, height = root.winfo_screenwidth(), root.winfo_screenheight()
+        self.win.geometry(f"{width}x{height}+0+0")
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-transparentcolor", KEY)
+        self.canvas = tk.Canvas(self.win, width=width, height=height, bg=KEY, highlightthickness=0)
+        self.canvas.pack()
+        self.win.update_idletasks()
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetParent.argtypes = [wintypes.HWND]
+        user32.GetParent.restype = wintypes.HWND
+        user32.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
+        user32.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_ssize_t]
+        user32.SetWindowDisplayAffinity.argtypes = [wintypes.HWND, wintypes.DWORD]
+        self.hwnd = user32.GetParent(self.win.winfo_id())
+        extra = WS_EX_TRANSPARENT | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+        user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE) | extra)
+        if not os.environ.get("FREEFALL_FLOAT_CAPTURABLE"):
+            user32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
+        self.win.deiconify()
+        self.at: tuple[float, float] | None = None
+        self.moved = 0.0
+        self.ripples: list[tuple[float, float, float]] = []
+        self.running = False
+
+    def pointer(self, kind: str, x: float, y: float) -> None:
+        now = time.monotonic()
+        self.at, self.moved = (x, y), now
+        if kind == "mouse_down":
+            self.ripples.append((x, y, now))
+        if not self.running:
+            self.running = True
+            self.frame()
+
+    def frame(self) -> None:
+        now = time.monotonic()
+        self.ripples = [r for r in self.ripples if now - r[2] < self.RIPPLE_S]
+        self.canvas.delete("all")
+        if self.at is None or (now - self.moved > self.LINGER_S and not self.ripples):
+            self.at, self.running = None, False
+            return
+        s = self.scale
+        for x, y, born in self.ripples:
+            age = (now - born) / self.RIPPLE_S
+            r = (24 + 44 * age) * s
+            self.canvas.create_oval(x - r, y - r, x + r, y + r, outline=blend(ACCENT, 1 - age), width=max(1, round(3 * s)))
+        if self.at is not None:
+            x, y = self.at
+            fade = 1.0 if now - self.moved < 0.9 else max(0.0, (self.LINGER_S - (now - self.moved)) / 0.7)
+            r = 24 * s
+            self.canvas.create_oval(x - r, y - r, x + r, y + r, outline=blend(ACCENT, fade), width=max(1, round(3 * s)))
+            d = 4 * s
+            self.canvas.create_oval(x - d, y - d, x + d, y + d, fill=blend(ACCENT, fade), outline="")
+        self.win.after(16, self.frame)
 
 
 def listen() -> int:
@@ -236,7 +326,7 @@ class Pill(tk.Canvas):
 
 
 class Panel:
-    def __init__(self, root: tk.Tk, make_command=command, listening: bool = True) -> None:
+    def __init__(self, root: tk.Tk, make_command=command, listening: bool = True, overlay: bool = True) -> None:
         self.root, self.make_command = root, make_command
         self.proc: subprocess.Popen | None = None
         self.listener: subprocess.Popen | None = None
@@ -245,6 +335,7 @@ class Panel:
         self.failures = 0  # failed actions of the current task
         self.queued: str | None = None  # heard while busy; runs next
         self.user32 = ctypes.WinDLL("user32", use_last_error=True)
+        self.user32.GetParent.argtypes = [wintypes.HWND]
         self.user32.GetParent.restype = wintypes.HWND
         self.user32.GetForegroundWindow.restype = wintypes.HWND
         self.user32.SetForegroundWindow.argtypes = [wintypes.HWND]
@@ -277,8 +368,13 @@ class Panel:
         meter.pack(fill="x", padx=px(16), pady=(0, px(8)))
         self.meter = tk.Canvas(meter, height=px(6), bg=CARD, highlightthickness=0)
         self.meter.pack(fill="x")
-        self.mic_note = tk.Label(meter, text="Mic off", bg=BG, fg=MUTED, anchor="w", font=(FONT, 9))
-        self.mic_note.pack(fill="x", pady=(px(3), 0))
+        row = tk.Frame(meter, bg=BG)
+        row.pack(fill="x", pady=(px(3), 0))
+        self.speed = load_settings().get("speed", "fast")
+        self.speed_button = Pill(row, f"Cursor: {self.speed}", self.next_speed, width=px(112), height=px(22))
+        self.speed_button.pack(side="right")
+        self.mic_note = tk.Label(row, text="Mic off", bg=BG, fg=MUTED, anchor="w", font=(FONT, 9))
+        self.mic_note.pack(side="left", fill="x", expand=True)
         self.mic_name, self.sound_at = "", 0.0  # when the mic last picked something up
         self.header = meter  # safety prompts go below the meter
 
@@ -320,10 +416,45 @@ class Panel:
             self.user32.SetWindowDisplayAffinity(self.hwnd, WDA_EXCLUDEFROMCAPTURE)
         self.passive = False  # True while a run is on: clicks must not activate
         self.refuse_activation()
+        self.overlay = Overlay(root, scale) if overlay else None
+        threading.Thread(target=self.watch_hotkey, daemon=True).start()
         root.protocol("WM_DELETE_WINDOW", self.close)
         if listening:
             self.toggle_listening()
         self.tick()
+
+    def next_speed(self) -> None:
+        self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)] if self.speed in SPEEDS else "fast"
+        self.speed_button.set(f"Cursor: {self.speed}", CARD)
+        try:
+            SETTINGS.write_text(json.dumps({**load_settings(), "speed": self.speed}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def watch_hotkey(self) -> None:
+        """One system-wide shortcut: stops a running task, else brings the window up to type."""
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        for name, modifiers, key in HOTKEYS:
+            if user32.RegisterHotKey(None, 1, modifiers | MOD_NOREPEAT, key):
+                self.events.put(("note", f"{name} opens this window, or stops a running task. Esc twice stops everything."))
+                break
+        else:
+            self.events.put(("line", "error: every shortcut is already used by another app"))
+            return
+        message = wintypes.MSG()
+        while user32.GetMessageW(ctypes.byref(message), None, 0, 0) > 0:
+            if message.message == WM_HOTKEY:
+                self.events.put(("hotkey", None))
+
+    def hotkey(self) -> None:
+        if self.proc:
+            self.queued = None
+            self.stop()
+            return
+        self.root.deiconify()
+        self.takes_focus(True)
+        self.user32.SetForegroundWindow(self.hwnd)
+        self.entry.focus_force()
 
     def style_window(self) -> None:
         """Windows 11 title bar: dark, rounded, coloured like the window."""
@@ -374,6 +505,14 @@ class Panel:
                     if self.failures < FAILURES_BEFORE_ASKING:
                         self.write(f"Auto-approved: {value}")
                         self.answer(True)
+                elif kind == "note":
+                    self.write(value)
+                elif kind == "hotkey":
+                    self.hotkey()
+                elif kind == "line" and value.startswith("OVERLAY\t"):
+                    _tag, what, x, y = value.split("\t")
+                    if self.overlay:
+                        self.overlay.pointer(what, float(x), float(y))
                 elif kind == "line":
                     self.failures += bool(FAILED.search(value))
                     if SHOW.search(value):
@@ -513,7 +652,10 @@ class Panel:
         self.takes_focus(False)
         self.failures = 0
         self.write(task, "you")
-        self.proc = self.spawn(self.make_command(task), {**os.environ, "FREEFALL_CONFIRM_PANEL": str(self.hwnd)})
+        env = {**os.environ, "FREEFALL_CONFIRM_PANEL": str(self.hwnd), "FREEFALL_CURSOR_SPEED": self.speed}
+        if self.overlay:
+            env["FREEFALL_OVERLAY"] = "1"
+        self.proc = self.spawn(self.make_command(task), env)
         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
         self.entry.configure(state="disabled")
         self.run_button.set("Stop", RED, "#000000")

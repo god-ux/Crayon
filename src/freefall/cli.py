@@ -764,6 +764,13 @@ async def _run_async(args, cfg: Config) -> int:
     killswitch = KillSwitch()
     exec_backend = make_input_backend(live)
     executor = Executor(exec_backend, clock, killswitch, live=live)
+    from .act.executor import cursor_speed
+
+    executor.speed = cursor_speed(os.environ.get("FREEFALL_CURSOR_SPEED"))
+    executor.cursor_now = cursor_position
+    if os.environ.get("FREEFALL_OVERLAY"):
+        # The floating window draws where the pointer goes (freefall_float.py).
+        executor.on_pointer = lambda kind, x, y: print(f"OVERLAY\t{kind}\t{x:.0f}\t{y:.0f}", flush=True)
     call_soon = asyncio.get_running_loop().call_soon_threadsafe
 
     def capture_lost() -> None:
