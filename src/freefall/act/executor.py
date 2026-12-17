@@ -71,6 +71,9 @@ class Executor:
         # returns False when it could not and the text must be typed.
         self.paster: Callable[[str, Callable[[], None]], bool] | None = None
         self.paste_min_chars = 12
+        # Why input cannot reach the window in front (Windows: it runs as
+        # administrator), or None. Windows drops such input without an error.
+        self.input_blocked: Callable[[], str | None] | None = None
         self.cursor_now: Callable[[], tuple[float, float]] | None = None
         self.on_pointer: Callable[[str, float, float], None] | None = None
         self.held = HeldState()
@@ -103,6 +106,9 @@ class Executor:
             return res
         if cmd.verb not in INPUT_VERBS:
             res.posted_t = self.clock.now()
+            return res
+        if self.live and self.input_blocked is not None and (why := self.input_blocked()):
+            res.error = why
             return res
         if await self._paste(cmd, res):
             res.posted_t = self.clock.now()

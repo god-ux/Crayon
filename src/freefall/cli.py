@@ -775,6 +775,9 @@ async def _run_async(args, cfg: Config) -> int:
         from .act.winpaste import paste
 
         executor.paster = paste
+        from .act.winadmin import input_blocked
+
+        executor.input_blocked = input_blocked
         executor.type_pace_s = 0.08  # about 250 characters a second: an app can keep up, and a stop lands
     if os.environ.get("FREEFALL_OVERLAY"):
         # The floating window draws where the pointer goes (freefall_float.py).
@@ -851,6 +854,9 @@ async def _run_async(args, cfg: Config) -> int:
             language=cfg.stt_language,
             dry_run=not live,
             opens=live and sys.platform == "win32",
+            # Nothing draws for the terminal runner on Windows: box, arrow and
+            # answer lines only failed and cost turns.
+            draw=not (live and sys.platform == "win32"),
             show_events=not args.quiet,
         ),
     )

@@ -189,3 +189,50 @@ def test_links_and_folders_always_open(monkeypatch, tmp_path):
 
 def test_the_windows_prompt_says_open_switches():
     assert "switches to the app if it is already open" in system_prompt(platform="windows", opens=True)
+
+
+def test_input_to_an_admin_window_is_refused_with_a_reason():
+    class Sink:
+        posted: list = []
+
+        def post(self, ev):
+            self.posted.append(ev)
+
+    executor = Executor(Sink(), SessionClock(), live=True)
+    executor.input_blocked = lambda: "the window in front runs as administrator"
+    for line in (Command("click", {"x": 1, "y": 1, "button": "left", "count": 1}, "click 1 1", 0),
+                 Command("type", {"text": "hello there friend"}, "type", 0)):
+        result = asyncio.run(executor.execute(line, None))
+        assert result.error == "the window in front runs as administrator" and not result.injected
+    assert Sink.posted == []
+
+
+def test_input_goes_through_when_nothing_blocks_it():
+    class Sink:
+        posted: list = []
+
+        def post(self, ev):
+            self.posted.append(ev)
+
+    executor = Executor(Sink(), SessionClock(), live=True)
+    executor.input_blocked = lambda: None
+    asyncio.run(executor.execute(Command("type", {"text": "hi"}, "type", 0), None))
+    assert Sink.posted
+
+
+def test_admin_check_reads_a_refused_token_as_elevated(monkeypatch):
+    from freefall.act import winadmin
+
+    monkeypatch.setattr(winadmin, "front_is_elevated", lambda: True)
+    monkeypatch.setattr(winadmin, "we_are_elevated", lambda: False)
+    assert "administrator" in winadmin.input_blocked()
+    monkeypatch.setattr(winadmin, "we_are_elevated", lambda: True)
+    assert winadmin.input_blocked() is None
+    monkeypatch.setattr(winadmin, "front_is_elevated", lambda: False)
+    monkeypatch.setattr(winadmin, "we_are_elevated", lambda: False)
+    assert winadmin.input_blocked() is None
+
+
+def test_the_windows_runner_does_not_offer_drawing():
+    on = system_prompt(platform="windows", opens=True, draw=False)
+    assert "box X Y W H" not in on and "Never open an app while the task is to close it" in on

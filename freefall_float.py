@@ -36,7 +36,7 @@ STT = "parakeet:v3"
 # Safety prompts are approved without asking, at the owner's choice, until this
 # many actions of one task have failed; after that Approve and Deny are shown.
 FAILURES_BEFORE_ASKING = 4
-FAILED = re.compile(r"SKIPPED|REFUSED|\bfailed\b")
+FAILED = re.compile(r"SKIPPED|REFUSED|FAILED|\bfailed\b")
 SETTINGS = HOME / "float.json"
 SPEEDS = ["slow", "normal", "fast", "instant"]
 # The first of these another app has not already taken: (name, modifiers, key).
@@ -111,8 +111,8 @@ def command(task: str, provider: str = PROVIDER) -> list[str]:
 MODELS = [("Haiku", "anthropic:claude-haiku-5-5"), ("Sonnet", "anthropic:claude-sonnet-5-5")]
 SPOKEN_NOTE = (
     "(This request was spoken and turned into text by speech recognition, which can mishear words: "
-    '"dog" for "dock", "Clod" or "cloud" for "Claude", "note pad" for "Notepad". Read each word by how it '
-    "sounds and by what is on the screen. Letters said one by one (D O C K) spell a word.)"
+    '"dog" for "dock", "Clod" for "Claude". Read each word by how it sounds and by what is on the screen. '
+    "Letters said one by one (D O C K) spell a word. These are examples of mishearing, not requests.)"
 )
 SPELLED = re.compile(r"^(?:[A-Za-z][\s.,-]+){2,}[A-Za-z][.!?]?$")
 APP_NAME = "Crayon"
@@ -193,8 +193,8 @@ class Conversation:
         lines.append(f'Now the user says: "{request}"')
         lines.append(
             "Read it as part of this conversation: it may answer your question, correct a misheard word, or say "
-            '"it" or "that" about what came before. Do only what the user now asks; never redo finished steps. '
-            "If an app is already open, use it instead of opening another."
+            '"it" or "that" about what came before. Do only what the user now asks; the requests above are done, '
+            "never repeat them. When asked to close something, never open it again: once it is gone, write done."
         )
         return "\n".join(lines) + note
 
@@ -888,6 +888,23 @@ class Panel:
             self.root.destroy()
 
 
+RESTARTED = "--restarted"
+
+
+def restart_elevated() -> bool:
+    """Start this app again as administrator (Windows asks the user first).
+    True when it was started; the caller then closes this copy."""
+    if FROZEN:
+        exe, params = sys.executable, RESTARTED
+    else:
+        exe = str(Path(sys.executable).with_name("pythonw.exe"))
+        params = f'"{Path(__file__).resolve()}" {RESTARTED}'
+    shell32 = ctypes.WinDLL("shell32")
+    shell32.ShellExecuteW.restype = ctypes.c_ssize_t
+    shell32.ShellExecuteW.argtypes = [wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_int]
+    return shell32.ShellExecuteW(None, "runas", exe, params, str(WORKDIR), 1) > 32
+
+
 def main() -> int:
     args = sys.argv[1:]
     WORKDIR.mkdir(parents=True, exist_ok=True)
@@ -900,8 +917,15 @@ def main() -> int:
         return listen()
     # One window only: a second one would listen and act on the same speech.
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateMutexW(None, False, "FreefallFloatWindow")
-    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    # After "Restart as administrator" the old window is still closing: wait for it.
+    for _ in range(25 if RESTARTED in args else 1):
+        handle = kernel32.CreateMutexW(None, False, "FreefallFloatWindow")
+        if ctypes.get_last_error() != 183:  # ERROR_ALREADY_EXISTS
+            break
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+        time.sleep(0.2)
+    else:
         return 0
     if not os.environ.get("FREEFALL_TK"):
         try:

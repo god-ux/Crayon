@@ -466,6 +466,17 @@ class Overlay(QWidget):
             p.drawEllipse(QPointF(x, y), 8 + 30 * k, 8 + 30 * k)
 
 
+def elevated() -> bool:
+    if not NATIVE:
+        return False
+    try:
+        from freefall.act.winadmin import we_are_elevated
+
+        return we_are_elevated()
+    except Exception:
+        return False
+
+
 def exclude_from_capture(widget: QWidget) -> None:
     """Keep our windows out of the screenshots the model sees."""
     if not NATIVE or os.environ.get("FREEFALL_FLOAT_CAPTURABLE") or QGuiApplication.platformName() != "windows":
@@ -552,6 +563,7 @@ class Crayon(QWidget):
         header.setSpacing(6)
         header.addWidget(Wordmark())
         self.status = QLabel("Ready")
+        self.admin = elevated()
         self.status.setStyleSheet(f"color: {MUTED}; font-size: 9pt;")
         header.addWidget(self.status, 1, Qt.AlignmentFlag.AlignVCenter)
         self.stop_button = IconButton("stop", "Stop (Esc twice also stops)", danger=True)
@@ -773,6 +785,8 @@ class Crayon(QWidget):
             state, status = "listening", "Listening"
         else:
             state, status = "off", "Mic off"
+        if self.admin:
+            status += " · Admin"
         self.orb.state = state
         self.status.setText(status)
         self.stop_button.setVisible(bool(self.proc))
@@ -967,6 +981,7 @@ class Crayon(QWidget):
         if self.overlay:
             env["FREEFALL_OVERLAY"] = "1"
             self.overlay.set_running(True)
+        self.admin_offered = False
         self.proc = self.spawn(self.make_command(full, self.provider), env)
         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
         self.caption.setText("Working on it...")
@@ -1030,6 +1045,26 @@ class Crayon(QWidget):
             task, self.queued = self.queued, None
             self.start(task, spoken=True)
 
+    def offer_admin(self) -> None:
+        """Windows blocks input to an app that runs as administrator unless
+        Crayon does too. Offer the restart once per run; Windows itself asks
+        the user to allow it (Crayon never answers that prompt)."""
+        if getattr(self, "admin_offered", False):
+            return
+        self.admin_offered = True
+        self.say(
+            "That app runs as administrator, so Windows blocks my clicks there. "
+            "Tap here to restart me as administrator (Windows will ask you first).",
+            "heard",
+            on_click=self.restart_as_admin,
+        )
+
+    def restart_as_admin(self) -> None:
+        if ff.restart_elevated():
+            QApplication.instance().quit()
+        else:
+            self.say("Windows did not restart me as administrator.", "bad")
+
     # ----------------------------------------------------------------- loop
     def tick(self) -> None:
         if NATIVE and QGuiApplication.platformName() == "windows":
@@ -1050,6 +1085,8 @@ class Crayon(QWidget):
                     if self.overlay:
                         self.overlay.pointer(what, float(x), float(y))
                 elif kind == "line":
+                    if "runs as administrator" in value:
+                        self.offer_admin()
                     self.conversation.note(value)
                     self.failures += bool(ff.FAILED.search(value))
                     self.show_line(value)

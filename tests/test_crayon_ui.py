@@ -206,3 +206,16 @@ def test_prompts_are_approved_until_four_failures(window):
     window.answer(False)
     assert window.proc.sent == [b"y\n", b"n\n"]
     window.proc = None
+
+
+def test_an_admin_window_offers_a_restart_once(app, window, monkeypatch):
+    restarted = []
+    monkeypatch.setattr(ff, "restart_elevated", lambda: restarted.append(True) or False)
+    for _ in range(2):
+        window.events.put(("line", "  FAILED click 558 237: the window in front runs as administrator, and Windows blocks"))
+        window.tick()
+    offers = [t for t in texts(window, "heard") if "administrator" in t]
+    assert len(offers) == 1
+    bubble = [w for w in (window.feed.itemAt(i).widget() for i in range(window.feed.count())) if isinstance(w, cu.Bubble) and "administrator" in w.label.text()][-1]
+    bubble.clicked.emit()
+    assert restarted and "did not restart" in texts(window, "bad")[-1]

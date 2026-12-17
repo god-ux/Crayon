@@ -37,7 +37,7 @@ def test_a_follow_up_carries_the_question_that_was_asked():
     assert 'User: "Open Clod from the dog"' in text
     assert "Do you want me to open Claude?" in text
     assert "(asked)" in text and 'Now the user says: "yes, Claude"' in text
-    assert "never redo finished steps" in text
+    assert "never repeat them" in text
 
 
 def test_old_conversation_is_forgotten_and_only_the_last_few_kept():
@@ -127,3 +127,15 @@ def test_said_lines_are_read_through_the_cli_prefixes():
     convo.note('[  1.2] cmd 1.1  say "Which dock?"')
     convo.note('  answer "Chrome."')
     assert convo.turns[-1]["said"] == ["Which dock?", "Chrome."]
+
+
+def test_context_never_primes_an_app_and_says_closing_is_final():
+    clock = Clock()
+    convo = ff.Conversation(clock)
+    convo.begin("open the notepad")
+    convo.note("result: done after 1 turn(s)")
+    convo.end()
+    text = convo.task("close the notepad", spoken=True)
+    assert "never open it again" in text and "never repeat them" in text
+    assert "use it instead of opening another" not in text
+    assert "note pad" not in ff.SPOKEN_NOTE  # an example that named Notepad made the model open it

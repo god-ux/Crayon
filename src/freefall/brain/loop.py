@@ -1432,6 +1432,7 @@ class Brain:
                 self._opened = res.opened_app or cmd.args["text"]
         if res.error:
             timing.extra["error"] = res.error
+            self.print(f"  FAILED {cmd.raw}: {res.error}")
             self._not_run(cmd)
             if cmd.verb in draw.ALL_DRAW_VERBS:
                 self.draw_budget.release(cmd)  # not on screen: its kept slot is free
