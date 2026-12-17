@@ -9,6 +9,13 @@ Set-Location $root
 & .\.venv\Scripts\python.exe -m PyInstaller --noconfirm --log-level WARN --distpath build\app --workpath build packaging\freefall_float.spec
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 
+# Older builds left a runnable copy in dist\Freefall; it is easy to start by
+# mistake and runs old code. Removed when nothing holds it open.
+if (Test-Path "$root\dist\Freefall") {
+    Remove-Item "$root\dist\Freefall" -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path "$root\dist\Freefall\Freefall.exe") { Write-Warning 'dist\Freefall is an old copy still in use; close it and delete the folder' }
+}
+
 $stage = "$root\build\setup"
 New-Item -ItemType Directory -Force $stage | Out-Null
 Remove-Item "$stage\*" -Force -ErrorAction SilentlyContinue
