@@ -563,7 +563,11 @@ class Crayon(QWidget):
 
         header = self.header = QHBoxLayout()
         header.setSpacing(6)
-        header.addWidget(Wordmark())
+        self.wordmark = Wordmark()
+        self.wordmark.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.wordmark.setToolTip("Other names I answer to: click to add how your speech comes out")
+        self.wordmark.mousePressEvent = lambda event: self.edit_names()
+        header.addWidget(self.wordmark)
         self.status = QLabel("Ready")
         self.admin = elevated()
         self.status.setStyleSheet(f"color: {MUTED}; font-size: 9pt;")
@@ -883,6 +887,30 @@ class Crayon(QWidget):
         self.speed = speeds[(speeds.index(self.speed) + 1) % len(speeds)] if self.speed in speeds else "fast"
         self.speed_chip.setText(f"Cursor {self.speed}")
         self.save(speed=self.speed)
+
+    def edit_names(self, ask=None) -> None:
+        """Extra spellings of the name, for accents the sound match misses."""
+        current = ", ".join(ff.load_settings().get(ff.EXTRA_NAMES_KEY) or [])
+        if ask is None:
+            from PySide6.QtWidgets import QInputDialog
+
+            def ask(text):
+                value, ok = QInputDialog.getText(
+                    self, ff.APP_NAME,
+                    f"I already answer to {ff.APP_NAME}, Creon, Kryon, Cry on and other sound-alikes.\n"
+                    "If your speech still comes out differently, add those spellings (commas between):",
+                    text=text,
+                )
+                return value if ok else None
+
+        value = ask(current)
+        if value is None:
+            return
+        names = [n.strip() for n in value.split(",") if n.strip() and ff.sound(n)]
+        self.save(**{ff.EXTRA_NAMES_KEY: names})
+        self.say(
+            f"I'll also answer to: {', '.join(names)}." if names else "Back to the usual sound-alikes only.", "note"
+        )
 
     def save(self, **values) -> None:
         try:

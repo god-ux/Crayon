@@ -77,6 +77,50 @@ def test_the_name_is_found_only_at_the_start(said, rest):
     assert ff.called_by_name(said) == rest
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Creon open Notepad", "Kryon, open Notepad", "Cry on open Notepad", "Cray on, open Notepad",
+        "Kreon. open Notepad", "Crayan open Notepad", "Kreyon open Notepad", "Grayon open Notepad",
+        "Krayon open Notepad", "Craon open Notepad", "Krion open Notepad", "Craiyon open Notepad",
+        "Creyon open Notepad", "Rayon, open Notepad", "Hey Creon, open Notepad", "Okay, cry on, open Notepad",
+        "Um, Kryon open Notepad", "Open Notepad, Crayon.", "Open Notepad, Creon",
+    ],
+)
+def test_the_name_is_heard_however_it_is_spelled(said):
+    assert ff.called_by_name(said).lower().rstrip(".") == "open notepad"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Green is my favourite colour", "Crown the king", "I drew it with a crayon", "Crane over there",
+        "Cry later", "Queen of hearts", "Korean food", "Grain of rice", "Crying on the floor",
+        "Cream on the cake", "Corn on the cob", "Groan all you like", "Christmas is coming",
+    ],
+)
+def test_words_that_only_look_like_the_name_are_not_it(said):
+    assert ff.called_by_name(said) is None
+
+
+def test_names_the_user_adds_are_heard(window):
+    assert ff.called_by_name("Crimson, open Notepad") is None
+    window.edit_names(ask=lambda current: "Crimson, Klay-on")
+    assert ff.called_by_name("Crimson, open Notepad") == "open Notepad"
+    assert ff.called_by_name("klayon open Notepad") == "open Notepad"
+    assert "Crimson" in texts(window)[-1]
+    window.edit_names(ask=lambda current: None)  # cancelled: nothing changes
+    assert ff.load_settings()[ff.EXTRA_NAMES_KEY] == ["Crimson", "Klay-on"]
+    window.edit_names(ask=lambda current: "")
+    assert ff.called_by_name("Crimson, open Notepad") is None
+
+
+def test_a_misspelt_name_runs_the_request(app, window):
+    window.heard("Kryon, open Notepad", judged=False)
+    assert window.runs and window.runs[-1][0].startswith("open Notepad")
+    settle(app, window)
+
+
 def test_the_text_box_is_hidden_until_the_typing_switch_is_on(window):
     assert window.input_row.isHidden()
     window.type_switch.setChecked(True)

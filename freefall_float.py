@@ -122,18 +122,65 @@ SPOKEN_NOTE = (
 SPELLED = re.compile(r"^(?:[A-Za-z][\s.,-]+){2,}[A-Za-z][.!?]?$")
 APP_NAME = "Crayon"
 # "Crayon, open Notepad", "hey Crayon ...": the name makes anything a request.
-# Speech recognition also writes it as these.
-NAME = re.compile(
-    r"^\s*(?:(?:hey|hi|ok|okay|yo)[\s,]+)?(?:crayon|crayons|cray[\s-]on|krayon|kreon|creon|crayola)\b[\s,.:;!?-]*",
-    re.I,
-)
+# Speech recognition writes the name many ways, more so with an accent:
+# Creon, Kryon, Cry on, Kreyon, Crayan, Grayon... They all sound like
+# k/g + r + one or two vowel sounds + n, so the name is matched by sound,
+# over one or two words. Real words that sound alike are left out.
+GREETING = re.compile(r"^(?:hey|hi|hello|ok|okay|yo|um+|uh+|so|and|oh|please|excuse me)$", re.I)
+SOUNDS_LIKE_NAME = re.compile(r"^(?:c|k|q|ch|kh|g)h?r+(?=[aeiouy])[aeiouyhw]{1,4}n+[sz]?$")
+NOT_THE_NAME = {
+    "green", "greens", "grain", "grains", "groan", "groans", "grown", "crown", "crowns", "crane",
+    "cranes", "cran", "corn", "grin", "grins", "chrome", "queen", "krona", "korean", "crayons",
+    "grinn", "gran", "grinz", "crain", "groin", "groins", "grown", "chron",
+}
+EXTRA_NAMES_KEY = "names"
+WORD = re.compile(r"[A-Za-z'’-]+")
+
+
+def sound(word: str) -> str:
+    return re.sub(r"[^a-z]", "", word.lower())
+
+
+def extra_names() -> set[str]:
+    """Other spellings the user taught Crayon (the name button in the header)."""
+    names = load_settings().get(EXTRA_NAMES_KEY) or []
+    return {sound(n) for n in names if isinstance(n, str) and sound(n)}
+
+
+def is_name(*words: str) -> bool:
+    joined = "".join(sound(w) for w in words)
+    if not joined:
+        return False
+    if joined in extra_names():
+        return True
+    if joined in {"crayon", "crayola", "crayons", "rayon"}:
+        return True
+    if len(words) == 1 and joined in NOT_THE_NAME:
+        return False
+    return bool(SOUNDS_LIKE_NAME.match(joined))
 
 
 def called_by_name(text: str) -> str | None:
     """The request after the name ("" when only the name was said), None
-    when the name was not said first."""
-    m = NAME.match(text)
-    return text[m.end() :].strip() if m else None
+    when the name was not said first. "open Notepad, Crayon" counts too."""
+    words = list(WORD.finditer(text))
+    i = 0
+    while i < len(words) - 1 and i < 2 and GREETING.match(words[i].group()):
+        i += 1
+    if i < len(words):
+        for span in (2, 1):  # "cry on" before "cry"
+            part = words[i : i + span]
+            if len(part) == span and is_name(*(w.group() for w in part)):
+                return text[part[-1].end() :].lstrip(" \t,.:;!?-").strip()
+    # The name at the end: "open Notepad, Crayon."
+    for span in (2, 1):
+        part = words[-span:] if len(words) > span else []
+        if part and is_name(*(w.group() for w in part)):
+            before = text[: part[0].start()].strip(" \t,.:;!?-")
+            # Only when set off by a comma or stop, so "I drew it with a crayon" is not a request.
+            if before and re.search(r"[,.;:!?]\s*$", text[: part[0].start()]):
+                return before
+    return None
 
 
 SAID = re.compile(r'^\s*(say|answer|done) "(.*)"\s*$')
