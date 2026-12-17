@@ -108,6 +108,11 @@ def command(task: str, provider: str = PROVIDER) -> list[str]:
     return worker("--cli", "run", "--live", "--yes-live", "--provider", provider, "--text", task)
 
 
+def complex_command(task: str, provider: str = PROVIDER) -> list[str]:
+    """Complex mode: Windows-Use drives the apps by their controls (crayon_complex.py)."""
+    return worker("--complex", "--provider", provider, "--text", task)
+
+
 MODELS = [("Haiku", "anthropic:claude-haiku-5-5"), ("Sonnet", "anthropic:claude-sonnet-5-5")]
 SPOKEN_NOTE = (
     "(This request was spoken and turned into text by speech recognition, which can mishear words: "
@@ -915,6 +920,10 @@ def main() -> int:
         return cli(args[1:])
     if args[:1] == ["--listen"]:
         return listen()
+    if args[:1] == ["--complex"]:
+        import crayon_complex
+
+        return crayon_complex.main(args[1:])
     # One window only: a second one would listen and act on the same speech.
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = wintypes.HANDLE

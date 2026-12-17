@@ -219,3 +219,23 @@ def test_an_admin_window_offers_a_restart_once(app, window, monkeypatch):
     bubble = [w for w in (window.feed.itemAt(i).widget() for i in range(window.feed.count())) if isinstance(w, cu.Bubble) and "administrator" in w.label.text()][-1]
     bubble.clicked.emit()
     assert restarted and "did not restart" in texts(window, "bad")[-1]
+
+
+def test_the_complex_switch_picks_the_complex_worker(app, window):
+    used = []
+    window.make_complex = lambda task, provider: used.append(task) or window.argv
+    window.complex_switch.setChecked(True)
+    window.heard("Crayon, open VS Code and create a project called todo list")
+    assert used and used[0].startswith("open VS Code and create a project called todo list")
+    assert not window.runs  # the quick worker was not used
+    assert ff.load_settings()["complex"] is True
+    settle(app, window)
+    window.complex_switch.setChecked(False)
+    window.heard("Crayon, open Notepad")
+    assert window.runs and len(used) == 1
+    settle(app, window)
+
+
+def test_complex_steps_show_as_the_caption(window):
+    window.show_line("step app launch Visual Studio Code")
+    assert window.caption.text() == "app launch Visual Studio Code"

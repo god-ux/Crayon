@@ -493,11 +493,13 @@ class Crayon(QWidget):
     EXPANDED = (400, 600)
     COMPACT = (330, 92)
 
-    def __init__(self, make_command=ff.command, listening: bool = True, overlay: bool = True) -> None:
+    def __init__(
+        self, make_command=ff.command, listening: bool = True, overlay: bool = True, make_complex=ff.complex_command
+    ) -> None:
         super().__init__(
             None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool
         )
-        self.make_command = make_command
+        self.make_command, self.make_complex = make_command, make_complex
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowTitle(ff.APP_NAME)
         icon = Path(getattr(sys, "_MEIPASS", ff.ROOT / "packaging")) / "freefall.ico"
@@ -652,6 +654,18 @@ class Crayon(QWidget):
         type_label = QLabel("Type")
         type_label.setStyleSheet(f"color: {MUTED}; font-size: 9pt;")
         footer.addWidget(type_label)
+        footer.addSpacing(8)
+        self.complex_switch = Switch()
+        self.complex_switch.setToolTip(
+            "Complex: multi-step jobs across apps (\"open VS Code and create a todo list project\"). "
+            "Reads each app's controls; slower and costs more per request."
+        )
+        self.complex_switch.setChecked(bool(ff.load_settings().get("complex", False)))
+        self.complex_switch.toggled.connect(self.set_complex)
+        footer.addWidget(self.complex_switch)
+        complex_label = QLabel("Complex")
+        complex_label.setStyleSheet(f"color: {MUTED}; font-size: 9pt;")
+        footer.addWidget(complex_label)
         footer.addStretch(1)
         self.mic_chip = Chip("Mic off")
         self.mic_chip.clicked.connect(self.toggle_listening)
@@ -762,6 +776,10 @@ class Crayon(QWidget):
             if m.group(1) in ("say", "answer"):
                 self.say(m.group(2).replace('\\"', '"').replace("\\n", "\n"), "crayon")
             return
+        if line.startswith("step "):
+            step = line[5:]
+            self.caption.setText(step if len(step) < 70 else step[:67] + "...")
+            return
         if line.startswith("result:"):
             kind = line.split()[1] if len(line.split()) > 1 else ""
             summary = line.split(":", 2)[-1].strip()
@@ -827,6 +845,15 @@ class Crayon(QWidget):
             self.takes_focus(True)
             self.activateWindow()
             self.entry.setFocus()
+
+    def set_complex(self, on: bool) -> None:
+        self.save(complex=on)
+        self.say(
+            "Complex mode on: I'll plan whole jobs across apps and use each app's controls. Slower, and best with Sonnet."
+            if on
+            else "Complex mode off: quick single tasks.",
+            "note",
+        )
 
     def toggle_compact(self) -> None:
         self.compact = not self.compact
@@ -982,7 +1009,8 @@ class Crayon(QWidget):
             env["FREEFALL_OVERLAY"] = "1"
             self.overlay.set_running(True)
         self.admin_offered = False
-        self.proc = self.spawn(self.make_command(full, self.provider), env)
+        build = self.make_complex if self.complex_switch.isChecked() else self.make_command
+        self.proc = self.spawn(build(full, self.provider), env)
         threading.Thread(target=self.read, args=(self.proc,), daemon=True).start()
         self.caption.setText("Working on it...")
         self.set_state()

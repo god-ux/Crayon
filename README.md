@@ -27,6 +27,7 @@
 | **Typing that lands** | Long text is pasted in one go (your clipboard is put back afterwards), so slow apps no longer drop or repeat letters. |
 | **Stays out of your way** | Clicking the window never steals focus from the app Crayon is working in. The window and the on-screen glow are left out of the screenshots the model sees. |
 | **On-screen glow** | A soft border on every monitor while Crayon works, and a ripple where it clicks. |
+| **Complex mode** | Switch on **Complex** for whole jobs across apps: *"Crayon, open VS Code and create a project called todo list"*. It reads every window's controls through Windows UI Automation (via [Windows-Use](https://github.com/CursorTouch/Windows-Use)), clicks them by name and plans step by step. Slower and costs more per request; best with Sonnet. PowerShell that deletes files, changes system settings or downloads and runs code is refused. |
 | **Model switch** | Haiku (fast, cheap) or Sonnet (better at long or tricky requests). |
 | **Cursor speed** | Slow, normal, fast or instant pointer movement, so you can follow what it does. |
 | **Admin apps** | Apps that run as administrator (CPU-Z, some installers) block input from ordinary programs. Crayon says so and offers to restart itself as administrator; Windows asks you first. |
@@ -43,7 +44,7 @@ git clone https://github.com/god-ux/freefall
 cd freefall
 git checkout fix/windows-confirm-prompt
 py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev,voice,local-stt]" PySide6-Essentials pyinstaller
+.\.venv\Scripts\python.exe -m pip install -e ".[dev,voice,local-stt]" PySide6-Essentials pyinstaller windows-use
 .\.venv\Scripts\freefall.exe speech-model install parakeet:v3   # the offline speech model, about 670 MB
 powershell -ExecutionPolicy Bypass -File packaging\build.ps1
 ```
@@ -61,6 +62,7 @@ The installer is not code-signed yet, so Windows SmartScreen shows "unknown publ
 - **Stop:** say *"stop"*, click the orb or the red square, press **Esc twice**, or press the global shortcut.
 - **Shortcut:** `Ctrl+Alt+Space` (or `Ctrl+Alt+F` / `Alt+Shift+F` if another app took it) brings Crayon up or stops a task.
 - **Mic:** the orb pulses with your voice. If it stays still, Crayon tells you the microphone looks muted.
+- **Complex:** switch on **Complex** for multi-step jobs (*"open VS Code and create a project called todo list"*). Leave it off for quick single tasks: it is faster and cheaper.
 - **Small mode:** the minus button folds Crayon into a small bar; click the bar to open it again.
 
 ## Safety, read this
@@ -90,7 +92,7 @@ Crayon controls your real mouse and keyboard.
               safety gate --> Windows input (SendInput) --> your apps
 ```
 
-The Crayon window (`crayon_ui.py`, Qt) starts one Freefall run per request (`freefall run --live`) and reads its output. Windows-specific pieces live in `src/freefall/act/`: `winopen.py` (open apps by name), `winpaste.py` (paste long text), `winadmin.py` (detect admin windows) and `focus.py` (keep the target window in front).
+The Crayon window (`crayon_ui.py`, Qt) starts one Freefall run per request (`freefall run --live`) and reads its output. Windows-specific pieces live in `src/freefall/act/`: `winopen.py` (open apps by name), `winpaste.py` (paste long text), `winadmin.py` (detect admin windows) and `focus.py` (keep the target window in front). Complex mode runs `crayon_complex.py` instead, a Windows-Use agent with a guarded PowerShell tool, and prints the same kind of lines.
 
 ## Tests
 
@@ -102,14 +104,14 @@ The Crayon window is tested offscreen with a stand-in worker, so the tests make 
 
 ## Roadmap
 
-- Read Windows' list of on-screen controls (UI Automation) so Crayon clicks buttons by name instead of by pixel: fewer steps and fewer mistakes.
+- Use the UI Automation control list in quick mode too, not only in Complex mode.
 - A trained "Crayon" wake word.
 - Signed installer and a published release.
 - Frosted-glass (Mica) window background.
 
 ## Credits
 
-Crayon is built on [Freefall](https://github.com/walidboulanouar/freefall) by Walid Boulanouar and contributors, under the MIT license. Everything below this line is the upstream Freefall README, kept for reference; it describes the macOS app and the full command line.
+Crayon is built on [Freefall](https://github.com/walidboulanouar/freefall) by Walid Boulanouar and contributors, under the MIT license. Complex mode uses [Windows-Use](https://github.com/CursorTouch/Windows-Use) by CursorTouch (MIT), with its usage telemetry turned off. Everything below this line is the upstream Freefall README, kept for reference; it describes the macOS app and the full command line.
 
 ---
 
