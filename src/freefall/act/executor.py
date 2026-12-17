@@ -63,6 +63,10 @@ class Executor:
         # Starts an app, folder or link by name where the platform can (Windows,
         # act/winopen.py); None leaves `open` to the Freefall app client.
         self.opener: Callable[[str], str] | None = None
+        # Seconds between typed chunks. Typing is queued in the system input
+        # queue and cannot be recalled, so a slow app (Notepad) keeps "typing"
+        # long after a stop unless we feed it no faster than it drains.
+        self.type_pace_s = 0.0
         self.cursor_now: Callable[[], tuple[float, float]] | None = None
         self.on_pointer: Callable[[str, float, float], None] | None = None
         self.held = HeldState()
@@ -141,7 +145,7 @@ class Executor:
             if self.live and ev.kind == "unicode":
                 # Backends pace each chunk synchronously. Let queued stops run
                 # before the next chunk or a following command such as Enter.
-                await asyncio.sleep(0)
+                await asyncio.sleep(self.type_pace_s)
                 if self.killswitch.stopped:
                     res.error = "stopped by kill switch"
                     break

@@ -75,3 +75,27 @@ def test_prompt_teaches_open_only_when_the_runner_can():
     off = system_prompt(platform="windows")
     assert 'open "Notepad"' in on and "never press win and type the name" in on
     assert "open " not in off.split("How to work:")[1].split("Click the center")[0].replace("open Start", "")
+
+
+def test_typing_is_paced_so_a_stop_lands_before_the_text_is_queued():
+    class Sink:
+        def __init__(self):
+            self.posted = []
+
+        def post(self, ev):
+            self.posted.append(ev)
+
+    sink = Sink()
+    executor = Executor(sink, SessionClock(), live=True)
+    executor.type_pace_s = 0.05
+    command = Command("type", {"text": "x" * 200}, "type", 0)
+
+    async def run():
+        task = asyncio.create_task(executor.execute(command, None))
+        await asyncio.sleep(0.12)
+        executor.killswitch.trigger("test")
+        return await task
+
+    result = asyncio.run(run())
+    assert result.error == "stopped by kill switch"
+    assert 0 < len(sink.posted) < 8

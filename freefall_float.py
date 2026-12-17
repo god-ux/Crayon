@@ -225,6 +225,9 @@ class Overlay:
         self.win.after(16, self.frame)
 
 
+HANGOVER_MS = 1600  # silence that ends what you said
+
+
 def listen() -> int:
     """Hear one utterance after another, printing each as `HEARD<tab>text`."""
     import asyncio
@@ -240,6 +243,14 @@ def listen() -> int:
     cfg = load_config()
 
     async def run() -> None:
+        # Wait for a real pause before treating speech as finished (the default
+        # 0.5 s cuts a sentence at every breath).
+        from functools import partial
+
+        from freefall.audio import voice
+        from freefall.audio.vad import EnergyVAD
+
+        voice.EnergyVAD = partial(EnergyVAD, hangover_ms=HANGOVER_MS, noise_escape_ms=HANGOVER_MS + 600)
         stt = make_stt(STT, cfg)
         await stt.transcribe(bytes(32000), 16000)  # load the model before saying we listen
         pipe = VoicePipeline(
@@ -702,7 +713,7 @@ class Panel:
         for _ in range(2):
             self.user32.keybd_event(VK_ESCAPE, 0, 0, 0)
             self.user32.keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0)
-        self.root.after(5000, lambda: proc.poll() is None and proc.kill())
+        self.root.after(2000, lambda: proc.poll() is None and proc.kill())
 
     def finished(self, code: int) -> None:
         self.proc = None
