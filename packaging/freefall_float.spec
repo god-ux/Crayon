@@ -12,7 +12,7 @@ datas, binaries, hidden = [(icon, ".")], [], collect_submodules("freefall") + ["
 for package in ("freefall", "onnx_asr", "onnxruntime", "sounddevice", "_sounddevice_data", "windows_use", "comtypes"):
     d, b, h = collect_all(package)
     datas, binaries, hidden = datas + d, binaries + b, hidden + h
-for distribution in ("freefall", "onnx-asr", "huggingface-hub", "windows-use", "anthropic"):
+for distribution in ("freefall", "onnx-asr", "huggingface-hub", "windows-use", "anthropic", "onnxruntime", "numpy"):
     try:
         datas += copy_metadata(distribution)
     except Exception:

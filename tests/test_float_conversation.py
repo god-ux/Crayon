@@ -139,3 +139,15 @@ def test_context_never_primes_an_app_and_says_closing_is_final():
     assert "never open it again" in text and "never repeat them" in text
     assert "use it instead of opening another" not in text
     assert "note pad" not in ff.SPOKEN_NOTE  # an example that named Notepad made the model open it
+
+
+def test_frozen_app_counts_bundled_packages(monkeypatch):
+    """The Windows installer's frozen build has no pip records; bundled modules count."""
+    import sys
+
+    from freefall.audio import local_speech
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert local_speech.runtime_available() is True
+    monkeypatch.setattr("importlib.util.find_spec", lambda name, *a: None if name == "onnx_asr" else object())
+    assert local_speech.runtime_available() is False

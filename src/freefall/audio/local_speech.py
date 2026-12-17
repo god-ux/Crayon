@@ -199,7 +199,13 @@ def python_supported() -> bool:
 
 def runtime_available() -> bool:
     """Whether the `local-stt` extra is installed. pip and uv write INSTALLER
-    after a package's files, so an interrupted install does not count."""
+    after a package's files, so an interrupted install does not count.
+    A frozen app (the Windows installer's PyInstaller build) carries no pip
+    records; there the packages count when they are bundled."""
+    if getattr(sys, "frozen", False):
+        from importlib.util import find_spec
+
+        return all(find_spec(m) is not None for m in ("onnx_asr", "onnxruntime", "numpy"))
     try:
         return all(
             importlib.metadata.distribution(d).read_text("INSTALLER") for d in ("onnx-asr", "onnxruntime", "numpy")
